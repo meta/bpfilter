@@ -141,6 +141,15 @@ int bf_handle_new_from_pack(struct bf_handle **handle, struct bf_lock *lock,
             return bf_rpack_key_err(r, "bf_handle.smap");
     }
 
+    r = bf_rpack_kv_node(node, "rmap", &child);
+    if (r)
+        return bf_rpack_key_err(r, "bf_handle.rmap");
+    if (!bf_rpack_is_nil(child)) {
+        r = bf_map_new_from_pack(&_handle->rmap, dir_fd, child);
+        if (r)
+            return bf_rpack_key_err(r, "bf_handle.rmap");
+    }
+
     r = bf_rpack_kv_array(node, "sets", &child);
     if (r)
         return bf_rpack_key_err(r, "bf_handle.sets");
@@ -179,6 +188,7 @@ void bf_handle_free(struct bf_handle **handle)
     bf_map_free(&(*handle)->pmap);
     bf_map_free(&(*handle)->lmap);
     bf_map_free(&(*handle)->smap);
+    bf_map_free(&(*handle)->rmap);
     bf_list_clean(&(*handle)->sets);
 
     free(*handle);
@@ -243,6 +253,14 @@ int bf_handle_pack(const struct bf_handle *handle, bf_wpack_t *pack)
         bf_wpack_kv_nil(pack, "smap");
     }
 
+    if (handle->rmap) {
+        bf_wpack_open_object(pack, "rmap");
+        bf_map_pack(handle->rmap, pack);
+        bf_wpack_close_object(pack);
+    } else {
+        bf_wpack_kv_nil(pack, "rmap");
+    }
+
     bf_wpack_kv_list(pack, "sets", &handle->sets);
 
     return bf_wpack_is_valid(pack) ? 0 : -EINVAL;
@@ -303,6 +321,15 @@ void bf_handle_dump(const struct bf_handle *handle, prefix_t *prefix)
         bf_dump_prefix_pop(prefix);
     } else {
         DUMP(prefix, "smap: struct bf_map * (NULL)");
+    }
+
+    if (handle->rmap) {
+        DUMP(prefix, "rmap: struct bf_map *");
+        bf_dump_prefix_push(prefix);
+        bf_map_dump(handle->rmap, bf_dump_prefix_last(prefix));
+        bf_dump_prefix_pop(prefix);
+    } else {
+        DUMP(prefix, "rmap: struct bf_map * (NULL)");
     }
 
     DUMP(bf_dump_prefix_last(prefix), "sets: bf_list<bf_map>[%lu]",
@@ -374,6 +401,14 @@ int bf_handle_pin(struct bf_handle *handle, struct bf_lock *lock)
         }
     }
 
+    if (handle->rmap) {
+        r = bf_map_pin(handle->rmap, dir_fd);
+        if (r) {
+            bf_err_r(r, "failed to pin BPF rate limit map");
+            goto err_unpin_all;
+        }
+    }
+
     bf_list_foreach (&handle->sets, set_node) {
         struct bf_map *map = bf_list_node_get_data(set_node);
 
@@ -419,6 +454,8 @@ void bf_handle_unpin(struct bf_handle *handle, struct bf_lock *lock)
         bf_map_unpin(handle->lmap, dir_fd);
     if (handle->smap)
         bf_map_unpin(handle->smap, dir_fd);
+    if (handle->rmap)
+        bf_map_unpin(handle->rmap, dir_fd);
 
     bf_list_foreach (&handle->sets, set_node) {
         struct bf_map *map = bf_list_node_get_data(set_node);
@@ -549,6 +586,7 @@ void bf_handle_unload(struct bf_handle *handle)
     bf_map_free(&handle->pmap);
     bf_map_free(&handle->lmap);
     bf_map_free(&handle->smap);
+    bf_map_free(&handle->rmap);
     bf_list_clean(&handle->sets);
 }
 
