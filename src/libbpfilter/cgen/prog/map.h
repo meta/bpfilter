@@ -22,6 +22,7 @@ enum bf_map_type
     BF_MAP_TYPE_LOG,
     BF_MAP_TYPE_SET,
     BF_MAP_TYPE_CTX,
+    BF_MAP_TYPE_LIMIT,
 
     /** Single-entry array map holding per-rule mutable state. The value is a
      * flat array of `bf_rule_state` entries, indexed by rule position. */
@@ -36,6 +37,7 @@ enum bf_map_type
 #define BF_PRINTER_MAP_NAME "bf_pmap"
 #define BF_LOG_MAP_NAME "bf_lmap"
 #define BF_STATE_MAP_NAME "bf_smap"
+#define BF_LIMIT_MAP_NAME "bf_rmap"
 #define BF_SET_MAP_PREFIX "bf_set_"
 
 struct bf_map
