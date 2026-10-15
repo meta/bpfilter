@@ -163,6 +163,31 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
 
     assert(rule);
 
+    if (rule->verdict < 0 || rule->verdict >= _BF_VERDICT_MAX) {
+        return bf_err_r(-EINVAL, "unknown verdict %d in rule %u", rule->verdict,
+                        rule->index);
+    }
+
+    if (rule->redirect_dir < 0 || rule->redirect_dir >= _BF_REDIRECT_DIR_MAX) {
+        return bf_err_r(-EINVAL, "unknown redirect direction %d in rule %u",
+                        rule->redirect_dir, rule->index);
+    }
+
+    if (rule->verdict == BF_VERDICT_REDIRECT) {
+        enum bf_flavor flavor = bf_hook_to_flavor(chain->hook);
+
+        if (flavor != BF_FLAVOR_XDP && flavor != BF_FLAVOR_TC) {
+            return bf_err_r(-ENOTSUP, "redirect is not supported by %s hook",
+                            bf_hook_to_str(chain->hook));
+        }
+
+        if (flavor == BF_FLAVOR_XDP &&
+            rule->redirect_dir != BF_REDIRECT_EGRESS) {
+            return bf_err_r(-ENOTSUP,
+                            "XDP redirect only supports 'out' direction");
+        }
+    }
+
     r = _bf_rule_has_unmatchable_set_matcher(chain, rule);
     if (r < 0)
         return r;
@@ -183,6 +208,11 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
             bf_hook_to_str(chain->hook));
     }
 
+    if (rule->log && rule->log_rate_ns > INT64_MAX) {
+        return bf_err_r(-EINVAL, "rule %u log rate can't exceed INT64_MAX ns",
+                        rule->index);
+    }
+
     if (bf_rule_mark_is_set(rule) &&
         bf_hook_to_flavor(chain->hook) != BF_FLAVOR_TC &&
         bf_hook_to_flavor(chain->hook) != BF_FLAVOR_CGROUP_SKB) {
@@ -192,23 +222,32 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
 
     bf_list_foreach (&rule->matchers, matcher_node) {
         struct bf_matcher *matcher = bf_list_node_get_data(matcher_node);
+        enum bf_matcher_type type = bf_matcher_get_type(matcher);
+        enum bf_matcher_op op = bf_matcher_get_op(matcher);
         const struct bf_matcher_meta *meta;
 
         // Ensure the matcher is compatible with the chain's hook.
-        meta = bf_matcher_get_meta(bf_matcher_get_type(matcher));
+        meta = bf_matcher_get_meta(type);
         if (!meta) {
-            return bf_err_r(-EINVAL, "unknown matcher type %d in rule",
-                            bf_matcher_get_type(matcher));
+            return bf_err_r(-EINVAL, "unknown matcher type %d in rule", type);
+        }
+
+        if (op < 0 || op >= _BF_MATCHER_OP_MAX ||
+            (type == BF_MATCHER_SET && op != BF_MATCHER_IN) ||
+            (type != BF_MATCHER_SET &&
+             (op == BF_MATCHER_IN || !bf_matcher_get_ops(type, op)))) {
+            return bf_err_r(-EINVAL,
+                            "unsupported operator %d for matcher %s in rule %u",
+                            op, bf_matcher_type_to_str(type), rule->index);
         }
 
         if (meta->unsupported_hooks & BF_FLAG(chain->hook)) {
-            return bf_err_r(
-                -ENOTSUP, "matcher %s is not compatible with %s",
-                bf_matcher_type_to_str(bf_matcher_get_type(matcher)),
-                bf_hook_to_str(chain->hook));
+            return bf_err_r(-ENOTSUP, "matcher %s is not compatible with %s",
+                            bf_matcher_type_to_str(type),
+                            bf_hook_to_str(chain->hook));
         }
 
-        if (bf_matcher_get_type(matcher) == BF_MATCHER_SET) {
+        if (type == BF_MATCHER_SET) {
             const struct bf_set *set =
                 bf_chain_get_set_for_matcher(chain, matcher);
 
@@ -285,12 +324,6 @@ int bf_chain_validate_rules(struct bf_chain *chain)
 
     bf_list_foreach (&chain->rules, rule_node) {
         struct bf_rule *rule = bf_list_node_get_data(rule_node);
-
-        if ((unsigned int)rule->verdict >= _BF_VERDICT_MAX ||
-            (unsigned int)rule->redirect_dir >= _BF_REDIRECT_DIR_MAX) {
-            return bf_err_r(-EINVAL,
-                            "invalid rule verdict or redirect direction");
-        }
 
         rule->index = index++;
         r = _bf_chain_check_rule(chain, rule);

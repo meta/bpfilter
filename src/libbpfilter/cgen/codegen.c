@@ -575,12 +575,6 @@ static int _bf_codegen_generate_log(struct bf_codegen *program,
             BPF_LD_IMM64(BPF_REG_1, rule->log_rate_ns),
         };
 
-        if (rule->log_rate_ns > INT64_MAX) {
-            return bf_err_r(-EINVAL,
-                            "rule %u log rate can't exceed INT64_MAX ns",
-                            rule->index);
-        }
-
         /* Rate-limited log: check next_log_ts in the state map before logging.
          *
          * R9 (callee-saved) holds the pointer to this rule's state entry
