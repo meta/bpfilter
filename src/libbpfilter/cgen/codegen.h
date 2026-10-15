@@ -35,10 +35,10 @@
  * 1. Initialize the generic context
  * 2. Preprocess the packet's headers: gather information about the packet's
  *    size, the protocols available, the input interface...
- * 3. Execute the filtering rules: execute all the rules defined in the program
- *    sequentially. If a rule matches the packet, apply its verdict and return.
- * 4. Apply the policy if no rule matched: if no rule matched the packet, return
- *    the chain's policy (default action).
+ * 3. Evaluate the rules in order. A matching rule applies its actions and
+ *    returns its verdict, or keeps evaluating rules for `CONTINUE`.
+ * 4. Return the chain's policy if evaluation reaches the end of the rules.
+ *    An unconditional terminal rule ends generation at that rule.
  *
  * **Memory layout**
  *
