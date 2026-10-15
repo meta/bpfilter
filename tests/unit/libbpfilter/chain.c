@@ -5,6 +5,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <stdint.h>
 
 #include <bpfilter/chain.h>
 #include <bpfilter/core/list.h>
@@ -427,6 +428,10 @@ static void mixed_enabled_disabled_log_flag(void **state)
     assert_true(r0->disabled);
     assert_false(r1->disabled);
     assert_int_equal(chain->flags & BF_FLAG(BF_CHAIN_LOG), 0);
+
+    // Validate the log interval even when the rule is disabled.
+    r0->log_rate_ns = (uint64_t)INT64_MAX + 1;
+    assert_int_equal(bf_chain_validate_rules(chain), -EINVAL);
 }
 
 static void apply_set_delta_updates_derived_state(void **state)
@@ -517,6 +522,15 @@ static void validate_rules_uses_current_content(void **state)
 
     assert_ok(bf_rule_new(&rule));
     assert_ok(bft_rule_add_named_set_matcher(rule, set_ref, false));
+
+    rule->verdict = _BF_VERDICT_MAX;
+    assert_int_equal(bf_chain_add_rule(chain, rule), -EINVAL);
+    rule->verdict = BF_VERDICT_ACCEPT;
+    rule->redirect_dir = _BF_REDIRECT_DIR_MAX;
+    assert_int_equal(bf_chain_add_rule(chain, rule), -EINVAL);
+    rule->redirect_dir = BF_REDIRECT_INGRESS;
+    assert_int_equal(bf_list_size(&chain->rules), 0);
+
     rule_ref = rule;
     assert_ok(bf_chain_add_rule(chain, rule));
     TAKE_PTR(rule);
@@ -962,6 +976,69 @@ static void get_set_by_name(void **state)
     assert_null(bf_chain_get_set_by_name(chain, "bft_set_missing"));
 }
 
+static void redirect_validation(void **state)
+{
+    _free_bf_chain_ struct bf_chain *chain = NULL;
+    _clean_bf_list_ bf_list rules = bf_list_default(bf_rule_free, NULL);
+    _free_bf_rule_ struct bf_rule *rule = NULL;
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+
+    (void)state;
+
+    // Netfilter rejects REDIRECT even after an unconditional DROP.
+    assert_ok(bf_rule_new(&rule));
+    rule->verdict = BF_VERDICT_DROP;
+    assert_ok(bf_list_push(&rules, (void **)&rule));
+    assert_ok(bf_rule_new(&rule));
+    rule->verdict = BF_VERDICT_REDIRECT;
+    bf_rule_set_redirect(rule, 1, BF_REDIRECT_EGRESS);
+    assert_ok(bf_list_push(&rules, (void **)&rule));
+    assert_int_equal(bf_chain_new(&chain, "test", BF_HOOK_NF_LOCAL_IN,
+                                  BF_VERDICT_ACCEPT, NULL, &rules),
+                     -ENOTSUP);
+    bf_list_clean(&rules);
+
+    // XDP rejects ingress REDIRECT even with an empty-set matcher.
+    assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
+                           NULL));
+    assert_ok(bf_rule_new(&rule));
+    rule->verdict = BF_VERDICT_REDIRECT;
+    bf_rule_set_redirect(rule, 1, BF_REDIRECT_INGRESS);
+    assert_ok(bf_matcher_new_for_anon_set_from_raw(&matcher, "(ip4.saddr)",
+                                                   "{}", false));
+    assert_ok(bf_list_push(&rule->matchers, (void **)&matcher));
+    assert_int_equal(bf_chain_add_rule(chain, rule), -ENOTSUP);
+}
+
+static void matcher_operator_validation(void **state)
+{
+    _free_bf_chain_ struct bf_chain *chain = NULL;
+    _free_bf_rule_ struct bf_rule *rule = NULL;
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    const uint32_t address = 0;
+
+    (void)state;
+
+    assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
+                           NULL));
+
+    // Validate operators even when an empty set disables the rule.
+    assert_ok(bf_rule_new(&rule));
+    assert_ok(bf_matcher_new_for_anon_set_from_raw(&matcher, "(ip4.saddr)",
+                                                   "{}", false));
+    assert_ok(bf_list_push(&rule->matchers, (void **)&matcher));
+    assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_IP4_SADDR, BF_MATCHER_ANY,
+                                  &address, sizeof(address), false));
+    assert_int_equal(bf_chain_add_rule(chain, rule), -EINVAL);
+    bf_rule_free(&rule);
+
+    // IN denotes membership and requires a set matcher.
+    assert_ok(bf_rule_new(&rule));
+    assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_IP4_SADDR, BF_MATCHER_IN,
+                                  &address, sizeof(address), false));
+    assert_int_equal(bf_chain_add_rule(chain, rule), -EINVAL);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -992,6 +1069,8 @@ int main(void)
         cmocka_unit_test(get_set_by_name),
         cmocka_unit_test(named_reference_stability),
         cmocka_unit_test(unpack_duplicate_sets),
+        cmocka_unit_test(redirect_validation),
+        cmocka_unit_test(matcher_operator_validation),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

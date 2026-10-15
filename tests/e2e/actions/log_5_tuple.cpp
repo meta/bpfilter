@@ -21,6 +21,8 @@ extern "C" {
 #include <bpf/libbpf.h>
 
 #include <bpfilter/bpfilter.h>
+#include <bpfilter/core/list.h>
+#include <bpfilter/rule.h>
 #include <bpfilter/runtime.h>
 }
 
@@ -240,7 +242,7 @@ static void tupleLogRateEligibility(void **state)
     auto chain =
         (bf::Chain("test_tuple_log_rate", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
          << bf::Rule(BF_VERDICT_DROP, {bf::Matcher::alwaysMatch()},
-                     bf_counter(), kTupleLog, uint64_t {INT64_MAX} + 1))
+                     bf_counter(), kTupleLog, uint64_t {INT64_MAX}))
             .get();
 
     (void)state;
@@ -252,6 +254,10 @@ static void tupleLogRateEligibility(void **state)
      * and now + rate is above 2^63, so the compare must be unsigned. */
     assertTupleLogRate(INT64_MAX, false);
 
+    // Code generation revalidates changes made to the caller's chain.
+    auto *rule = static_cast<bf_rule *>(bf_list_get_at(&chain->rules, 0));
+    assert_non_null(rule);
+    rule->log_rate_ns = uint64_t {INT64_MAX} + 1;
     assert_int_equal(-EINVAL, bf_chain_set(chain.get(), nullptr));
 }
 
