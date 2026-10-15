@@ -73,6 +73,55 @@ static void terminal_rule_reachability(void **state)
     }
 }
 
+static void meta_probability_sampling(void **state)
+{
+    const struct
+    {
+        float probability;
+        bool negate;
+        size_t samples;
+    } cases[] = {
+        {100.0F, false, 0},
+        {0.0F, true, 0},
+        {50.0F, false, 1},
+        {50.0F, true, 1},
+    };
+
+    (void)state;
+
+    for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+        _free_bf_chain_ struct bf_chain *chain = NULL;
+        _free_bf_handle_ struct bf_handle *handle = NULL;
+        _free_bf_codegen_ struct bf_codegen *program = NULL;
+        _free_bf_rule_ struct bf_rule *rule = NULL;
+        size_t samples = 0;
+
+        assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT,
+                               NULL, NULL));
+        assert_ok(bf_rule_new(&rule));
+        rule->verdict = BF_VERDICT_DROP;
+        assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_META_PROBABILITY,
+                                      BF_MATCHER_EQ, &cases[i].probability,
+                                      sizeof(cases[i].probability),
+                                      cases[i].negate));
+        assert_ok(bf_chain_add_rule(chain, rule));
+        TAKE_PTR(rule);
+        assert_ok(bf_handle_new(&handle, "test"));
+        assert_ok(bf_codegen_new(&program, chain, handle));
+        assert_ok(bf_codegen_generate(program));
+
+        bf_vector_foreach (&program->img, elem) {
+            const struct bpf_insn *insn = elem;
+
+            if (insn->code == (BPF_JMP | BPF_CALL) && insn->src_reg == 0 &&
+                insn->imm == BPF_FUNC_get_prandom_u32)
+                ++samples;
+        }
+
+        assert_int_equal(samples, cases[i].samples);
+    }
+}
+
 static void empty_negated_set_header_guard(void **state)
 {
     const struct
@@ -134,6 +183,7 @@ int main(void)
 {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(terminal_rule_reachability),
+        cmocka_unit_test(meta_probability_sampling),
         cmocka_unit_test(empty_negated_set_header_guard),
     };
 

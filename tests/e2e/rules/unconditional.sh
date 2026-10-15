@@ -39,8 +39,9 @@ ping -c 1 -W 0.1 ${NS_IP_ADDR}
 test "$(get_counter c 5)" -gt 0
 test "$(get_counter c 6)" -gt 0
 
-# The negated empty IPv4 set matches the ping.
-for matcher in '(ip4.saddr) not in {}'; do
+# These matchers always match the IPv4 ping.
+for matcher in '(ip4.saddr) not in {}' 'meta.probability eq 100%' \
+    'meta.probability not eq 0%'; do
     ${FROM_NS} ${BFCLI} chain set --from-str \
         "chain c BF_HOOK_XDP{ifindex=${NS_IFINDEX}} NEXT \
          rule meta.l3_proto not ipv4 NEXT \

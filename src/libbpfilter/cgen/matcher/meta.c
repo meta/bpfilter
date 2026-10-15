@@ -12,6 +12,7 @@
 
 #include <endian.h>
 #include <errno.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -44,9 +45,14 @@ static int
 _bf_matcher_generate_meta_probability(struct bf_codegen *program,
                                       const struct bf_matcher *matcher)
 {
-    float proba = *(float *)bf_matcher_payload(matcher);
-    uint32_t threshold = (uint32_t)((double)UINT32_MAX * (proba / 100.0));
+    const float proba = *(const float *)bf_matcher_payload(matcher);
+    const bool negate = bf_matcher_get_negate(matcher);
+    uint32_t threshold;
 
+    if ((negate && proba == 0.0F) || (!negate && proba == 100.0F))
+        return 0;
+
+    threshold = (uint32_t)((double)UINT32_MAX * (proba / 100.0));
     EMIT(program, BPF_EMIT_CALL(BPF_FUNC_get_prandom_u32));
 
     /* Compare with a 32-bit jump: struct bpf_insn.imm is signed, and the
@@ -56,7 +62,7 @@ _bf_matcher_generate_meta_probability(struct bf_codegen *program,
      * rule would match 100% of the packets (and 0% when negated). BPF_JMP32
      * compares the low 32 bits unsigned, which is what bpf_get_prandom_u32()
      * returns. Same approach as meta.flow_probability below. */
-    if (bf_matcher_get_negate(matcher)) {
+    if (negate) {
         EMIT_FIXUP_JMP_NEXT_RULE(
             program, BPF_JMP32_IMM(BPF_JLE, BPF_REG_0, threshold, 0));
     } else {
