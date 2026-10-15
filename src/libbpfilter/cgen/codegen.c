@@ -429,6 +429,31 @@ static void _bf_codegen_fixup_insn(struct bpf_insn *insn,
     }
 }
 
+/**
+ * @brief Check for a pending fixup of the specified type.
+ *
+ * Check the newest fixups first, since next-rule jumps belong to the rule
+ * we just generated.
+ *
+ * @param program Code generation context.
+ * @param type Fixup type to look for.
+ * @return True if a fixup of this type is pending.
+ */
+static bool _bf_codegen_has_fixup(const struct bf_codegen *program,
+                                  enum bf_fixup_type type)
+{
+    assert(program);
+
+    bf_list_foreach_rev (&program->fixups, fixup_node) {
+        const struct bf_fixup *fixup = bf_list_node_get_data(fixup_node);
+
+        if (fixup->type == type)
+            return true;
+    }
+
+    return false;
+}
+
 static int _bf_codegen_fixup(struct bf_codegen *program,
                              enum bf_fixup_type type)
 {
@@ -624,7 +649,7 @@ static int _bf_codegen_generate_log(struct bf_codegen *program,
 }
 
 static int _bf_codegen_generate_rule(struct bf_codegen *program,
-                                     struct bf_rule *rule)
+                                     const struct bf_rule *rule)
 {
     uint32_t checked_layers = 0;
     int ret_code;
@@ -634,9 +659,6 @@ static int _bf_codegen_generate_rule(struct bf_codegen *program,
     assert(rule);
     assert(program->runtime.ops->gen_inline_matcher);
     assert(program->runtime.ops->gen_inline_log);
-
-    if (rule->disabled)
-        return 0;
 
     bf_list_foreach (&rule->matchers, matcher_node) {
         struct bf_matcher *matcher = bf_list_node_get_data(matcher_node);
@@ -725,10 +747,6 @@ static int _bf_codegen_generate_rule(struct bf_codegen *program,
         // The verdict comes from the caller's chain: it can be out of range.
         return bf_err_r(-EINVAL, "unsupported verdict %d", rule->verdict);
     }
-
-    r = _bf_codegen_fixup(program, BF_FIXUP_TYPE_JMP_NEXT_RULE);
-    if (r)
-        return bf_err_r(r, "failed to generate next rule fixups");
 
     return 0;
 }
@@ -884,6 +902,7 @@ int bf_codegen_emit_fixup_elfstub(struct bf_codegen *program,
 int bf_codegen_generate(struct bf_codegen *program)
 {
     const struct bf_chain *chain = program->runtime.chain;
+    bool policy_reachable = true;
     int ret_code;
     int r;
 
@@ -925,30 +944,45 @@ int bf_codegen_generate(struct bf_codegen *program)
     }
 
     bf_list_foreach (&chain->rules, rule_node) {
-        r = _bf_codegen_generate_rule(program,
-                                      bf_list_node_get_data(rule_node));
+        const struct bf_rule *rule = bf_list_node_get_data(rule_node);
+
+        if (rule->disabled)
+            continue;
+
+        r = _bf_codegen_generate_rule(program, rule);
         if (r)
             return r;
+
+        if (_bf_codegen_has_fixup(program, BF_FIXUP_TYPE_JMP_NEXT_RULE)) {
+            r = _bf_codegen_fixup(program, BF_FIXUP_TYPE_JMP_NEXT_RULE);
+            if (r)
+                return bf_err_r(r, "failed to generate next rule fixups");
+        } else if (rule->verdict != BF_VERDICT_CONTINUE) {
+            policy_reachable = false;
+            break;
+        }
     }
 
-    r = program->runtime.ops->gen_inline_epilogue(program);
-    if (r)
-        return r;
+    if (policy_reachable) {
+        r = program->runtime.ops->gen_inline_epilogue(program);
+        if (r)
+            return r;
 
-    // Call the update counters function
-    /// @todo Allow chains to have no counters at all.
-    EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-    EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-    EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-    EMIT(program,
-         BPF_MOV32_IMM(BPF_REG_3, bf_codegen_chain_counter_idx(program)));
-    EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
+        // Call the update counters function
+        /// @todo Allow chains to have no counters at all.
+        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
+        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
+        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
+        EMIT(program,
+             BPF_MOV32_IMM(BPF_REG_3, bf_codegen_chain_counter_idx(program)));
+        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
 
-    r = program->runtime.ops->get_verdict(chain->policy, &ret_code);
-    if (r)
-        return r;
-    EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
-    EMIT(program, BPF_EXIT_INSN());
+        r = program->runtime.ops->get_verdict(chain->policy, &ret_code);
+        if (r)
+            return r;
+        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
+        EMIT(program, BPF_EXIT_INSN());
+    }
 
     r = _bf_codegen_generate_elfstubs(program);
     if (r)

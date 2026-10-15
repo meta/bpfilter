@@ -13,6 +13,66 @@
 #include "fake.h"
 #include "test.h"
 
+static void terminal_rule_reachability(void **state)
+{
+    const struct
+    {
+        enum bf_verdict verdict;
+        uint32_t counters;
+    } cases[] = {
+        {BF_VERDICT_DROP, BF_FLAGS(0, 3)},
+        {BF_VERDICT_CONTINUE, BF_FLAGS(0, 1, 2, 3)},
+    };
+
+    (void)state;
+
+    for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+        _free_bf_chain_ struct bf_chain *chain = NULL;
+        _free_bf_handle_ struct bf_handle *handle = NULL;
+        _free_bf_codegen_ struct bf_codegen *program = NULL;
+        _free_bf_rule_ struct bf_rule *rule = NULL;
+        _free_bf_rule_ struct bf_rule *later_rule = NULL;
+        uint32_t counters = 0;
+
+        assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT,
+                               NULL, NULL));
+        assert_ok(bf_rule_new(&rule));
+        rule->verdict = cases[i].verdict;
+        rule->has_counters = true;
+        assert_ok(bf_chain_add_rule(chain, rule));
+        TAKE_PTR(rule);
+
+        assert_ok(bf_rule_new(&later_rule));
+        later_rule->verdict = BF_VERDICT_CONTINUE;
+        later_rule->has_counters = true;
+        assert_ok(bf_chain_add_rule(chain, later_rule));
+        TAKE_PTR(later_rule);
+
+        assert_ok(bf_handle_new(&handle, "test"));
+        assert_ok(bf_codegen_new(&program, chain, handle));
+        assert_ok(bf_codegen_generate(program));
+
+        // Counter map loads occupy two slots followed by the index in R3.
+        bf_list_foreach (&program->fixups, fixup_node) {
+            const struct bf_fixup *fixup = bf_list_node_get_data(fixup_node);
+            const struct bpf_insn *index;
+
+            if (fixup->type != BF_FIXUP_TYPE_COUNTERS_MAP_FD)
+                continue;
+
+            index = bf_vector_get(&program->img, fixup->insn + 2);
+            assert_non_null(index);
+            assert_int_equal(index->code, BPF_ALU | BPF_MOV | BPF_K);
+            assert_int_equal(index->dst_reg, BPF_REG_3);
+            assert_true(index->imm >= 0 && index->imm <= 3);
+            counters |= BF_FLAG(index->imm);
+        }
+
+        // The first two slots count rules, then come policy and parser errors.
+        assert_int_equal(counters, cases[i].counters);
+    }
+}
+
 static void empty_negated_set_header_guard(void **state)
 {
     const struct
@@ -73,6 +133,7 @@ static void empty_negated_set_header_guard(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(terminal_rule_reachability),
         cmocka_unit_test(empty_negated_set_header_guard),
     };
 
