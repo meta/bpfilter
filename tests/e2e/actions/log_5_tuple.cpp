@@ -169,18 +169,13 @@ static void rawLoggingUnchanged(void **state)
     }
 }
 
-static void tupleLogRateEligibility(void **state)
+static void assertTupleLogRate(uint64_t rate)
 {
     _cleanup_close_ int fd = -1;
     struct bft_log_capture capture;
     struct ring_buffer *rb;
-    // Keep the interval below uptime so the first log is eligible in a new VM.
-    auto uptime = std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch());
     bf::Rule rule(BF_VERDICT_DROP, {bf::Matcher::alwaysMatch()}, bf_counter(),
-                  kTupleLog, uptime.count() / 2);
-
-    (void)state;
+                  kTupleLog, rate);
 
     BFT_CHAIN_SET(
         bf::Chain("test_tuple_log_rate", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
@@ -201,10 +196,30 @@ static void tupleLogRateEligibility(void **state)
                         bft::Ethernet() / bft::IPv4 {} / bft::TCP {},
                         bft_hook_drop(BF_HOOK_XDP));
     assert_int_equal(1, ring_buffer__consume(rb));
+
+    bft_assert_prog_run("test_tuple_log_rate", BF_HOOK_XDP,
+                        bft::Ethernet() / bft::IPv4 {} / bft::TCP {},
+                        bft_hook_drop(BF_HOOK_XDP));
+    assert_int_equal(0, ring_buffer__consume(rb));
     assert_int_equal(1, capture.entries.size());
-    bft_assert_counter_eq("test_tuple_log_rate", 0, 2, -1);
+    bft_assert_counter_eq("test_tuple_log_rate", 0, 3, -1);
 
     ring_buffer__free(rb);
+}
+
+static void tupleLogRateEligibility(void **state)
+{
+    auto uptime = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch());
+
+    (void)state;
+
+    // The interval must start at the first log, not at boot.
+    assertTupleLogRate(uptime.count() / 2);
+
+    /* The first TCP packet must be logged even with a rate beyond the
+     * uptime, and now + rate must not wrap around. */
+    assertTupleLogRate(UINT64_MAX);
 }
 
 } // namespace
