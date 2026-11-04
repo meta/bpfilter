@@ -84,10 +84,10 @@ static_assert(sizeof(struct bf_runtime_sock_addr) <= 64,
  */
 struct bf_rule_state
 {
-    /** Timestamp of the last log event for this rule, in nanoseconds.
-     * Zero-initialised; compared against `bpf_ktime_get_ns()` to enforce
-     * per-rule log rate limiting. */
-    __u64 last_log_ts;
+    /** Earliest `bpf_ktime_get_ns()` value at which the rule can log, in
+     * nanoseconds. Zero-initialised, so the first eligible packet is
+     * logged. */
+    __u64 next_log_ts;
 };
 
 /**
