@@ -173,6 +173,16 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
                         rule->redirect_dir, rule->index);
     }
 
+    if (rule->reject_type < 0 || rule->reject_type >= _BF_REJECT_TYPE_MAX) {
+        return bf_err_r(-EINVAL, "unknown reject type %d in rule %u",
+                        rule->reject_type, rule->index);
+    }
+
+    if (rule->verdict == BF_VERDICT_REJECT) {
+        return bf_err_r(-ENOTSUP, "reject is not supported by %s hook",
+                        bf_hook_to_str(chain->hook));
+    }
+
     if (rule->verdict == BF_VERDICT_REDIRECT) {
         enum bf_flavor flavor = bf_hook_to_flavor(chain->hook);
 
