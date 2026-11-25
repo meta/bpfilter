@@ -72,6 +72,37 @@ static void meta_l3_proto_eq(void **state)
         test->verdictAccept());
 
     bft_assert_counter_eq("test_meta_l3_proto", 0, 1, -1);
+
+    // Only XDP and TC see the packets that are neither IPv4 nor IPv6
+    if (bf_hook_to_flavor(test->hook()) != BF_FLAVOR_XDP &&
+        bf_hook_to_flavor(test->hook()) != BF_FLAVOR_TC)
+        return;
+
+    // ETH_P_ARP = 0x0806
+    BFT_CHAIN_SET(
+        bf::Chain("test_meta_l3_proto", test->hook(), BF_VERDICT_ACCEPT)
+        << bf::Rule(BF_VERDICT_DROP,
+                    {bf::Matcher(BF_MATCHER_META_L3_PROTO, BF_MATCHER_EQ,
+                                 bft_u16_payload(0x0806))},
+                    bf_counter()));
+
+    // ARP frame -> ETH_P_ARP -> DROP
+    auto arp = bft::Ethernet() /
+               bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"};
+    arp.data[12] = 0x08;
+    arp.data[13] = 0x06;
+    bft_assert_prog_run("test_meta_l3_proto", test->hook(), arp,
+                        test->verdictDrop());
+
+    // IPv4 packet -> ETH_P_IP != ETH_P_ARP -> ACCEPT
+    bft_assert_prog_run(
+        "test_meta_l3_proto", test->hook(),
+        bft::Ethernet() /
+            bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} /
+            bft::TCP {.sport = 12345, .dport = 80},
+        test->verdictAccept());
+
+    bft_assert_counter_eq("test_meta_l3_proto", 0, 1, -1);
 }
 
 int main()

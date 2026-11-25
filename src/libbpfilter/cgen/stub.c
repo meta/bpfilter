@@ -208,9 +208,8 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 
     assert(program);
 
-    /* Store the size of the L3 protocol header in r4, depending on the protocol
-     * ID stored in r7. If the protocol is not supported, we store 0 into r7
-     * and we skip the instructions below. */
+    /* Keep the EtherType in r7 for meta.l3_proto. A zero size in r4 skips
+     * the header read when the EtherType is neither IPv4 nor IPv6. */
     {
         _clean_bf_swich_ struct bf_swich swich =
             bf_swich_get(program, BPF_REG_7);
@@ -219,13 +218,15 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
                           BPF_MOV64_IMM(BPF_REG_4, sizeof(struct iphdr)));
         EMIT_SWICH_OPTION(&swich, htobe16(ETH_P_IPV6),
                           BPF_MOV64_IMM(BPF_REG_4, sizeof(struct ipv6hdr)));
-        EMIT_SWICH_DEFAULT(&swich, BPF_MOV64_IMM(BPF_REG_7, 0));
+        EMIT_SWICH_DEFAULT(
+            &swich, BPF_MOV64_IMM(BPF_REG_4, 0),
+            BPF_ST_MEM(BPF_DW, BPF_REG_10, BF_PROG_CTX_OFF(l3_hdr), 0));
 
         r = bf_swich_generate(&swich);
         if (r)
             return r;
     }
-    _ = bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_7, 0, 0));
+    _ = bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_4, 0, 0));
 
     EMIT(program,
          BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_4, BF_PROG_CTX_OFF(l3_size)));
@@ -462,6 +463,7 @@ int bf_stub_load_header(struct bf_codegen *program,
     case BF_MATCHER_LAYER_3:
         EMIT(program,
              BPF_LDX_MEM(BPF_DW, reg, BPF_REG_10, BF_PROG_CTX_OFF(l3_hdr)));
+        EMIT_FIXUP_JMP_NEXT_RULE(program, BPF_JMP_IMM(BPF_JEQ, reg, 0, 0));
         break;
     case BF_MATCHER_LAYER_4:
         EMIT(program,
