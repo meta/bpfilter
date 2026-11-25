@@ -31,7 +31,7 @@ static int _bf_matcher_generate_meta_iface(struct bf_codegen *program,
                                            const struct bf_matcher *matcher)
 {
     EMIT(program,
-         BPF_LDX_MEM(BPF_H, BPF_REG_1, BPF_REG_10, BF_PROG_CTX_OFF(ifindex)));
+         BPF_LDX_MEM(BPF_W, BPF_REG_1, BPF_REG_10, BF_PROG_CTX_OFF(ifindex)));
     EMIT_FIXUP_JMP_NEXT_RULE(
         program, BPF_JMP_IMM(bf_cmp_get_jmp_ins(matcher), BPF_REG_1,
                              *(uint32_t *)bf_matcher_payload(matcher), 0));
