@@ -95,7 +95,8 @@ The <strong>Δ</strong> columns show the percentage change compared to the mean 
             <th rowspan="{{ 3 if show_mean else 2 }}" class="text-end sortable" data-sort="runtime" onclick="sortTable('runtime')">Runtime</th>
             <th rowspan="{{ 3 if show_mean else 2 }}" class="text-end sortable" data-sort="instructions" onclick="sortTable('instructions')">Instructions</th>
             {%- for term in terms -%}
-            <th colspan="{{ 4 if show_mean else 2 }}" class="text-center">{{ term }} commits</th>
+            {%- set columns = 4 if show_mean else 2 %}
+            <th colspan="{{ columns }}" data-base-colspan="{{ columns }}" class="text-center">{{ term }} commits</th>
             {%- endfor -%}
         </tr>
         {%- if show_mean %}
@@ -103,6 +104,7 @@ The <strong>Δ</strong> columns show the percentage change compared to the mean 
             {%- for _ in terms -%}
             <th colspan="2" class="text-center">Runtime</th>
             <th colspan="2" class="text-center">Insn</th>
+            <th rowspan="2" hidden class="verifier-column text-end">&#916; Processed insns</th>
             {%- endfor -%}
         </tr>
         <tr>
@@ -118,6 +120,7 @@ The <strong>Δ</strong> columns show the percentage change compared to the mean 
             {%- for _ in terms -%}
             <th class="text-end">&#916; Runtime</th>
             <th class="text-end">&#916; Insn</th>
+            <th hidden class="verifier-column text-end">&#916; Processed insns</th>
             {%- endfor -%}
         </tr>
         {%- endif %}
@@ -168,6 +171,14 @@ The <strong>Δ</strong> columns show the percentage change compared to the mean 
             <td class="text-end missing"><span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="Insufficient data">—</span></td>
             <td class="text-end missing"><span data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="Insufficient data">—</span></td>
             {%- endif %}
+            {%- endif %}
+            {%- set change = term_data.get("verifiedInsns") %}
+            {%- if change is none %}
+            <td hidden class="verifier-column text-end missing">—</td>
+            {%- elif change.absolute_change is not none %}
+            <td hidden class="verifier-column text-end" title="Count change from a zero baseline">{{ '{:+d}'.format(change.absolute_change) }}</td>
+            {%- else %}
+            <td hidden class="verifier-column text-end">{{ '{:+.2f}'.format(change.pct_change) }}%</td>
             {%- endif %}
             {%- endfor %}
         </tr>

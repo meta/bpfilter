@@ -206,6 +206,7 @@ class Result:
     def from_json(cls, commit: git.Commit, json: dict) -> "Result":
         # Benchmarks that use manual time get a "/manual_time" suffix: remove
         # it to compare them with results from before they used manual time.
+        verified_insns = json.get("verifiedInsns", json.get("verifierProcessedInsns"))
         return Result(
             commit,
             json["name"].removesuffix("/manual_time"),
@@ -217,6 +218,7 @@ class Result:
             bool(json.get("use_set", 0)),
             bool(json.get("use_log", 0)),
             bool(json.get("userspace_only", 0)),
+            int(verified_insns) if verified_insns is not None else None,
         )
 
     def __init__(
@@ -231,6 +233,7 @@ class Result:
         use_set: bool = False,
         use_log: bool = False,
         userspace_only: bool = False,
+        verified_insns: int | None = None,
     ):
         self.commit_sha = commit.hexsha
         self.commit_summary = commit.summary
@@ -243,6 +246,7 @@ class Result:
         self.use_set = use_set
         self.use_log = use_log
         self.userspace_only = userspace_only
+        self.verified_insns = verified_insns
 
     @property
     def short_commit_sha(self) -> str:
@@ -305,6 +309,10 @@ class Benchmark:
         if any(n == 0 for n in nInsns):
             return None
         return nInsns
+
+    @property
+    def verified_insns(self) -> list[int | None]:
+        return [result.verified_insns for result in self._results]
 
     @property
     def use_set(self) -> bool:
@@ -1091,6 +1099,7 @@ class Report:
         is_significant: bool
         mean: float
         noise: float
+        absolute_change: int | None = None
 
     @dataclasses.dataclass
     class BenchmarkRow:
@@ -1144,6 +1153,7 @@ class Report:
             insn_str = f"{last.nInsn:.0f}" if last.nInsn else None
             runtime_ns = last.time.to("ns").magnitude
             insn_count = last.nInsn or 0
+            verified_insns = benchmark.verified_insns
 
             term_data = {}
             for term in terms:
@@ -1169,6 +1179,19 @@ class Report:
                     }
                 else:
                     term_data[term] = {"time": None, "nInsn": None}
+
+                previous = [
+                    value for value in verified_insns[-term - 1 : -1] if value is not None
+                ]
+                if last.verified_insns is not None and previous:
+                    analyzer = Analyzer(last.verified_insns, previous)
+                    term_data[term]["verifiedInsns"] = Report.TermStats(
+                        pct_change=analyzer.pct_change,
+                        is_significant=analyzer.is_significant,
+                        mean=analyzer.mean,
+                        noise=analyzer.noise,
+                        absolute_change=last.verified_insns if not analyzer.mean else None,
+                    )
 
             rows.append(
                 Report.BenchmarkRow(
