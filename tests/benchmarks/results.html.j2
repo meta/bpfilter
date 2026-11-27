@@ -256,6 +256,10 @@
             text-decoration: underline dotted var(--neutral-400);
         }
 
+        .verifier-column[hidden] {
+            display: none;
+        }
+
         /* Charts Section */
         #charts {
             display: grid;
@@ -501,9 +505,14 @@
                         commits 2-6). Only statistically significant changes (z-score &gt; 2.5) are colored:
                         <span class="text-success">green</span> for improvements (faster or fewer instructions),
                         <span class="text-danger">red</span> for regressions. Uncolored values indicate changes within
-                        normal variance. Click a benchmark name to jump to its historical chart below.
+                        normal variance. Verifier changes use the available results in each window.
+                        Click a benchmark name to jump to its historical chart below.
                     </div>
 
+                    <div class="form-check form-switch mb-3">
+                        <input class="form-check-input" type="checkbox" role="switch" id="show-verifier-stats">
+                        <label class="form-check-label" for="show-verifier-stats">Show verifier stats</label>
+                    </div>
                     {%- from "summary.html.j2" import render_table -%}
                     <div class="table-container">
                         {{ render_table(rows, terms, none, "bootstrap", true, ureg, none, get_class) }}
@@ -612,7 +621,10 @@
             restripeTable();
         }
 
-        function generateChart(id, label, name, commits, fullCommits, runtimeData, instructionData, commitSubjects) {
+        const charts = [];
+        const verifierToggle = document.getElementById('show-verifier-stats');
+
+        function generateChart(id, label, name, commits, fullCommits, runtimeData, instructionData, commitSubjects, verifiedInsns) {
             const container = document.getElementById('charts');
 
             container.insertAdjacentHTML("beforeend",
@@ -641,6 +653,7 @@
                         legend: {
                             position: 'top',
                             labels: {
+                                filter: (item, data) => verifierToggle.checked || !data.datasets[item.datasetIndex].verifier,
                                 usePointStyle: true,
                                 padding: 20,
                                 font: {
@@ -801,13 +814,53 @@
                 });
             }
 
-            new Chart(document.getElementById(id + '-canvas').getContext('2d'), chartOptions);
+            if (verifiedInsns.some(value => value !== null)) {
+                chartOptions.options.scales.verifiedInsns = {
+                    axis: 'y',
+                    type: 'linear',
+                    display: 'auto',
+                    position: 'right',
+                    title: { display: true, text: 'Processed insns' },
+                    grid: { drawOnChartArea: false }
+                };
+                chartOptions.data.datasets.push({
+                    label: 'Processed insns',
+                    data: verifiedInsns,
+                    yAxisID: 'verifiedInsns',
+                    borderColor: '#15803d',
+                    backgroundColor: '#15803d',
+                    borderWidth: 2,
+                    pointRadius: 2,
+                    hidden: true,
+                    verifier: true
+                });
+            }
+
+            charts.push(new Chart(document.getElementById(id + '-canvas').getContext('2d'), chartOptions));
         }
 
         // Create each chart
         {% for benchmark in history.sorted_benchmarks() -%}
-        generateChart("chart-{{ benchmark.name }}", "{{ benchmark.label }}", "{{ benchmark.name }}", {{ benchmark.short_commits_sha }}, {{ benchmark.commits_sha }}, {{ benchmark.times }}, {{ benchmark.nInsns | default("null", true) }}, {{ benchmark.commit_subjects | tojson }})
+        generateChart("chart-{{ benchmark.name }}", "{{ benchmark.label }}", "{{ benchmark.name }}", {{ benchmark.short_commits_sha }}, {{ benchmark.commits_sha }}, {{ benchmark.times }}, {{ benchmark.nInsns | default("null", true) }}, {{ benchmark.commit_subjects | tojson }}, {{ benchmark.verified_insns | tojson }})
         {% endfor %}
+
+        function toggleVerifierStats(show) {
+            document.querySelectorAll('.verifier-column').forEach(cell => {
+                cell.hidden = !show;
+            });
+            document.querySelectorAll('[data-base-colspan]').forEach(header => {
+                header.colSpan = Number(header.dataset.baseColspan) + (show ? 1 : 0);
+            });
+            charts.forEach(chart => {
+                chart.data.datasets.forEach((dataset, index) => {
+                    if (dataset.verifier) chart.setDatasetVisibility(index, show);
+                });
+                chart.update('none');
+            });
+        }
+
+        verifierToggle.addEventListener('change', () => toggleVerifierStats(verifierToggle.checked));
+        if (verifierToggle.checked) toggleVerifierStats(true);
 
         document.addEventListener("DOMContentLoaded", function() {
             // Initialize tooltips
