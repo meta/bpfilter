@@ -159,7 +159,7 @@ public:
     Program &operator=(Program &other) = delete;
     Program &operator=(Program &&other) = delete;
 
-    [[nodiscard]] ::std::size_t nInsn() const
+    void recordCounters(::benchmark::State &state, bool recordSize = true) const
     {
         struct bpf_prog_info prog_info = {};
         uint32_t prog_info_len = sizeof(prog_info);
@@ -169,7 +169,11 @@ public:
         if (r < 0)
             throw std::runtime_error("failed to get BPF program info");
 
-        return prog_info.xlated_prog_len / sizeof(struct bpf_insn);
+        if (recordSize) {
+            state.counters["nInsn"] =
+                prog_info.xlated_prog_len / sizeof(struct bpf_insn);
+        }
+        state.counters["verifiedInsns"] = prog_info.verified_insns;
     }
 
     [[nodiscard]] ProgRunStats run(const std::span<const uint8_t> &pkt) const
