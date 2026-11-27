@@ -91,7 +91,7 @@ void chain_policy_c(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("chain policy, with counter");
 }
 
@@ -116,7 +116,7 @@ void xdp__prologue(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("XDP prologue, accept policy");
 }
 
@@ -142,7 +142,7 @@ void tc__prologue(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("TC prologue, accept policy");
 }
 
@@ -167,7 +167,7 @@ void cgroup_skb__prologue(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("CGroup skb prologue, accept policy");
 }
 
@@ -197,7 +197,7 @@ void netfilter__prologue(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("Netfilter prologue, accept policy");
 }
 
@@ -227,7 +227,7 @@ void single_rule__ip4_saddr(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, ip4.saddr");
 }
 
@@ -267,7 +267,7 @@ void multiple_rules__ip4_saddr(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel(std::format("{} rules, ip4.saddr", nrules));
 }
 
@@ -310,7 +310,7 @@ void single_rule__ip4_saddr__x_elem_set(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     bm::set_flags(state, {.use_set = true});
     state.SetLabel(std::format("1 rule, ip4.saddr, {} elements set", nrules));
 }
@@ -338,6 +338,7 @@ void chain_set__ip4_saddr__x_elem_set(::benchmark::State &state)
 
     auto chainp = chain.get();
 
+    bool recorded = false;
     for (auto _: state) {
         int ret = bf_chain_set(chainp.get(), nullptr);
         if (ret < 0) {
@@ -346,6 +347,10 @@ void chain_set__ip4_saddr__x_elem_set(::benchmark::State &state)
         }
 
         state.PauseTiming();
+        if (!recorded) {
+            bft::Program(chain_name).recordCounters(state, false);
+            recorded = true;
+        }
         ret = bf_chain_flush(chain_name.c_str());
         if (ret < 0) {
             state.SkipWithError("failed to flush chain");
@@ -396,6 +401,7 @@ void chain_set__1000_ip4_saddr__x_elem_sets_c_l(::benchmark::State &state)
 
     // Measure CPU time for the C API call, including generation and loading.
     // Construct the input once and exclude unloading between iterations.
+    bool recorded = false;
     for (auto _: state) {
         int ret = bf_chain_set(chainp.get(), NULL);
         if (ret < 0) {
@@ -404,6 +410,10 @@ void chain_set__1000_ip4_saddr__x_elem_sets_c_l(::benchmark::State &state)
         }
 
         state.PauseTiming();
+        if (!recorded) {
+            bft::Program(chain.name()).recordCounters(state, false);
+            recorded = true;
+        }
         ret = bf_chain_flush(chain.name().c_str());
         if (ret < 0) {
             state.SkipWithError("failed to flush chain");
@@ -449,7 +459,7 @@ void single_rule__ip4_saddr_c(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, ip4.saddr, counter");
 }
 
@@ -480,7 +490,7 @@ void single_rule__ip4_saddr_l(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     bm::set_flags(state, {.use_log = true});
     state.SetLabel("1 rule, ip4.saddr, log link");
 }
@@ -512,7 +522,7 @@ void single_rule__ip6_saddr(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, ip6.saddr");
 }
 
@@ -553,7 +563,7 @@ void multiple_rules__ip6_saddr(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel(std::format("{} rules, ip6.saddr", nrules));
 }
 
@@ -597,7 +607,7 @@ void single_rule__ip6_saddr__x_elem_set(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     bm::set_flags(state, {.use_set = true});
     state.SetLabel(std::format("1 rule, ip6.saddr, {} elements set", nrules));
 }
@@ -634,7 +644,7 @@ void single_rule__ip6_saddr_c(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, ip6.saddr, counter");
 }
 
@@ -666,7 +676,7 @@ void single_rule__ip6_saddr_l(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     bm::set_flags(state, {.use_log = true});
     state.SetLabel("1 rule, ip6.saddr, log link");
 }
@@ -696,7 +706,7 @@ void single_rule__ip6_nexthdr(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, ip6.nexthdr");
 }
 
@@ -725,7 +735,7 @@ void single_rule__meta_sport_eq(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, meta.sport eq");
 }
 
@@ -755,7 +765,7 @@ void single_rule__meta_sport_range(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, meta.sport range");
 }
 
@@ -784,7 +794,7 @@ void single_rule__tcp_sport(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, tcp.sport");
 }
 
@@ -818,7 +828,7 @@ void single_rule__meta_flow_hash(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, meta.flow_hash");
 }
 
@@ -855,7 +865,7 @@ void single_rule__meta_flow_probability(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
-    state.counters["nInsn"] = prog.nInsn();
+    prog.recordCounters(state);
     state.SetLabel("1 rule, meta.flow_probability");
 }
 
