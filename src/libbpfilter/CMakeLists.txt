@@ -111,8 +111,7 @@ bf_target_add_elfstubs(libbpfilter
     SYM_PREFIX "_bf_rawstubs_"
     DECL_HDR_PATH ${CMAKE_CURRENT_BINARY_DIR}/include/cgen/rawstubs.h
     STUBS
-        "parse_ipv6_eh"
-        "parse_ipv6_nh"
+        "parse_ipv6"
         "update_counters"
         "pkt_log"
         "flow_hash"

@@ -9,6 +9,9 @@
 
 #include <bpfilter/runtime.h>
 
+/** Maximum number of IPv6 extension headers the parsers can walk. */
+#define BF_IPV6_EXT_MAX_CHAIN 12
+
 /**
  * @file runtime.h
  *
