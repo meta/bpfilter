@@ -68,11 +68,9 @@ enum class CounterType : uint8_t
     Policy,
     /// Packets that the program failed to process.
     Error,
-    /// Packets that the parser dropped.
-    ParserDrop,
 };
 
-// Allow `bft::ParserDrop` instead of `bft::CounterType::ParserDrop`
+// Allow `bft::Error` instead of `bft::CounterType::Error`
 using enum CounterType;
 
 /// Index of a rule, or a counter that does not belong to a rule.
