@@ -123,7 +123,6 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
 {
     struct bf_jmpctx ipv4;
     struct bf_jmpctx ipv6;
-    int ret_code;
     int r;
 
     assert(program);
@@ -170,25 +169,10 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
     EMIT(program, BPF_MOV64_REG(BPF_REG_2, BPF_REG_7));
     EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_L2);
 
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0));
-
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3,
-                           bf_codegen_parser_drop_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        r = program->runtime.ops->get_verdict(BF_VERDICT_DROP, &ret_code);
-        if (r)
-            return r;
-
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
-        EMIT(program, BPF_EXIT_INSN());
-    }
+    r = bf_stub_drop_error_unless(
+        program, BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0), NULL);
+    if (r)
+        return r;
 
     EMIT(program, BPF_MOV32_REG(BPF_REG_7, BPF_REG_0));
     bf_jmpctx_cleanup(&ipv4);
