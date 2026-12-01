@@ -139,7 +139,7 @@ namespace
 std::string _bft_counter_name(const bft::CounterId &id)
 {
     // Same order as bft::CounterType
-    static constexpr std::array names = {"policy", "error", "parser drop"};
+    static constexpr std::array names = {"policy", "error"};
 
     if (const auto *index = std::get_if<int>(&id))
         return "rule " + std::to_string(*index);
@@ -196,7 +196,6 @@ CounterMap _bft_get_counters(const std::string &name)
     CounterMap counters = {
         {bft::CounterType::Policy, chain->policy_counters},
         {bft::CounterType::Error, chain->error_counters},
-        {bft::CounterType::ParserDrop, chain->parser_drop_counters},
     };
 
     bf_list_foreach (&chain->rules, node) {

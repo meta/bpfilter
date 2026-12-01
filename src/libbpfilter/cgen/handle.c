@@ -554,13 +554,6 @@ int bf_handle_load_counters(const struct bf_handle *handle,
                         chain->name);
     }
 
-    r = bf_handle_get_counter(handle, n_rules + 2,
-                              &chain->parser_drop_counters);
-    if (r) {
-        return bf_err_r(r, "failed to load parser-drop counters for '%s'",
-                        chain->name);
-    }
-
     return 0;
 }
 
@@ -575,8 +568,8 @@ int bf_handle_copy_counters(const struct bf_handle *src, struct bf_handle *dst,
     if (!src->cmap || !dst->cmap)
         return bf_err_r(-ENOENT, "missing counter map for counter transfer");
 
-    // The policy, error, and parser-drop counters follow the rule counters.
-    for (uint32_t i = 0; i < n_rules + 3; ++i) {
+    // The policy and error counters follow the rule counters.
+    for (uint32_t i = 0; i < n_rules + 2; ++i) {
         struct bf_counter counter;
 
         r = bf_handle_get_counter(src, i, &counter);
