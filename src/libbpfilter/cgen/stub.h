@@ -14,7 +14,7 @@ struct bf_codegen;
  * Emit instructions to get a dynptr for an XDP program.
  *
  * Prepare arguments and call bpf_dynptr_from_xdp(). If the return value is
- * different from 0, jump to the end of the program and accept the packet.
+ * different from 0, update the error counter and drop the packet.
  *
  * The initialised dynptr is stored in the program's runtime context.
  *
@@ -28,7 +28,7 @@ int bf_stub_make_ctx_xdp_dynptr(struct bf_codegen *program, int md_reg);
  * Emit instructions to get a dynptr for an XDP program.
  *
  * Prepare arguments and call bpf_dynptr_from_skb(). If the return value is
- * different from 0, jump to the end of the program and accept the packet.
+ * different from 0, update the error counter and drop the packet.
  *
  * The initialised dynptr is stored in the program's runtime context.
  *
@@ -44,8 +44,7 @@ int bf_stub_make_ctx_skb_dynptr(struct bf_codegen *program, int skb_reg);
  *
  * The Ethernet header is processed the following way:
  * - Create a BPF dynamic pointer slice for the header.
- * - If the slice creation fails, the error counter is updated and the
- *   program accepts the packet
+ * - If the slice creation fails, update the error counter and drop the packet.
  * - The header address returned by @c bpf_dynptr_slice is stored in
  *   `bf_runtime.l2_hdr`
  * - Untagged IPv4 and IPv6 bypass the link-layer encapsulation parser.
