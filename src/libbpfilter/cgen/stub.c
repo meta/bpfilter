@@ -298,6 +298,13 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
             EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6_NH);
         else
             EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6_EH);
+
+        r = bf_stub_drop_error_unless(program,
+                                      BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0),
+                                      "IPv6 extension header limit exceeded");
+        if (r)
+            return r;
+
         EMIT(program, BPF_MOV64_REG(BPF_REG_8, BPF_REG_0));
 
         ehjmp = bf_jmpctx_get(program, BPF_JMP_A(0));
