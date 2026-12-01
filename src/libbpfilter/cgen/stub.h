@@ -14,7 +14,7 @@ struct bf_codegen;
  * Emit instructions to get a dynptr for an XDP program.
  *
  * Prepare arguments and call bpf_dynptr_from_xdp(). If the return value is
- * different from 0, jump to the end of the program and accept the packet.
+ * different from 0, update the error counter and drop the packet.
  *
  * The initialised dynptr is stored in the program's runtime context.
  *
@@ -28,7 +28,7 @@ int bf_stub_make_ctx_xdp_dynptr(struct bf_codegen *program, int md_reg);
  * Emit instructions to get a dynptr for an XDP program.
  *
  * Prepare arguments and call bpf_dynptr_from_skb(). If the return value is
- * different from 0, jump to the end of the program and accept the packet.
+ * different from 0, update the error counter and drop the packet.
  *
  * The initialised dynptr is stored in the program's runtime context.
  *
@@ -44,8 +44,7 @@ int bf_stub_make_ctx_skb_dynptr(struct bf_codegen *program, int skb_reg);
  *
  * The Ethernet header is processed the following way:
  * - Create a BPF dynamic pointer slice for the header.
- * - If the slice creation fails, the error counter is updated and the
- *   program accepts the packet
+ * - If the slice creation fails, update the error counter and drop the packet.
  * - The header address returned by @c bpf_dynptr_slice is stored in
  *   `bf_runtime.l2_hdr`
  * - Untagged IPv4 and IPv6 bypass the link-layer encapsulation parser.
@@ -84,10 +83,6 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program);
  * L4 header, with the following differences:
  * - The size of the slice to request depends on the L4 protocol ID stored in @c r8
  * - There is no logic to process the L4 header and determine the L5 protocol
- * - If the slice creation fails (e.g. the packet is too short), the error
- *   counter is updated, the L4 protocol ID register is set to 0 and
- *   `bf_runtime.l4_hdr` to NULL, and processing continues as for an
- *   unsupported L4 protocol
  *
  * If the L4 protocol is not supported, this function returns before requesting
  * a dynamic pointer slice, and the L4 protocol ID register is set to 0.

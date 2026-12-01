@@ -12,8 +12,6 @@
 
 #include "cgen/runtime.h"
 
-#define BF_IPV6_EXT_MAX_CHAIN 6
-
 #define EH_COMMON_OFFSET 1
 #define EH_COMMON_SHIFT 3
 #define EH_AH_OFFSET 2
@@ -21,51 +19,63 @@
 #define EH_FRAG_OFFSET 8
 #define EH_FRAG_SHIFT 0
 
-/* The following defines are the same of src/bpfilter/cgen/matcher/ip6.c */
-#define BF_IPV6_EH_HOPOPTS(x) ((x) << 0)
-#define BF_IPV6_EH_ROUTING(x) ((x) << 1)
-#define BF_IPV6_EH_FRAGMENT(x) ((x) << 2)
-#define BF_IPV6_EH_AH(x) ((x) << 3)
-#define BF_IPV6_EH_DSTOPTS(x) ((x) << 4)
-#define BF_IPV6_EH_MH(x) ((x) << 5)
+/* Keep these bits in sync with cgen/packet.c. */
+#define BF_IPV6_EH_HOPOPTS (1U << 0U)
+#define BF_IPV6_EH_ROUTING (1U << 1U)
+#define BF_IPV6_EH_FRAGMENT (1U << 2U)
+#define BF_IPV6_EH_AH (1U << 3U)
+#define BF_IPV6_EH_DSTOPTS (1U << 4U)
+#define BF_IPV6_EH_MH (1U << 5U)
 
-__u8 bf_parse_ipv6(struct bf_runtime *ctx)
+int bf_parse_ipv6(struct bf_runtime *ctx)
 {
     struct ipv6hdr *ip6hdr = ctx->l3_hdr;
     __u8 next_hdr_type = ip6hdr->nexthdr;
-    ctx->ipv6_eh = 0;
+    __u8 ipv6_eh = 0;
+    int ret = -1;
+
     ctx->l4_offset = ctx->l3_offset + sizeof(struct ipv6hdr);
 
-    for (int i = 0; i < BF_IPV6_EXT_MAX_CHAIN; ++i) {
+    for (int i = 0; i <= BF_IPV6_EXT_MAX_CHAIN; ++i) {
         struct ipv6_opt_hdr _ext;
-        struct ipv6_opt_hdr *ext =
-            bpf_dynptr_slice(&ctx->dynptr, ctx->l4_offset, &_ext, sizeof(_ext));
-
-        if (!ext)
-            break;
+        struct ipv6_opt_hdr *ext;
+        __u8 hdrlen;
+        __u8 offset;
+        __u8 shift;
 
         switch (next_hdr_type) {
         case IPPROTO_HOPOPTS:
+            ipv6_eh |= BF_IPV6_EH_HOPOPTS;
+            break;
         case IPPROTO_ROUTING:
+            ipv6_eh |= BF_IPV6_EH_ROUTING;
+            break;
         case IPPROTO_DSTOPTS:
+            ipv6_eh |= BF_IPV6_EH_DSTOPTS;
+            break;
         case IPPROTO_FRAGMENT:
+            ipv6_eh |= BF_IPV6_EH_FRAGMENT;
+            break;
         case IPPROTO_AH:
+            ipv6_eh |= BF_IPV6_EH_AH;
+            break;
         case IPPROTO_MH:
+            ipv6_eh |= BF_IPV6_EH_MH;
             break;
         default:
-            return next_hdr_type;
+            ret = next_hdr_type;
+            goto out;
         }
 
-        __u8 hdrlen = ext->hdrlen;
-        __u8 offset;
-        __u8 shift;
-        ctx->ipv6_eh |=
-            (BF_IPV6_EH_HOPOPTS(next_hdr_type == IPPROTO_HOPOPTS) |
-             BF_IPV6_EH_ROUTING(next_hdr_type == IPPROTO_ROUTING) |
-             BF_IPV6_EH_FRAGMENT(next_hdr_type == IPPROTO_FRAGMENT) |
-             BF_IPV6_EH_AH(next_hdr_type == IPPROTO_AH) |
-             BF_IPV6_EH_DSTOPTS(next_hdr_type == IPPROTO_DSTOPTS) |
-             BF_IPV6_EH_MH(next_hdr_type == IPPROTO_MH));
+        if (i == BF_IPV6_EXT_MAX_CHAIN)
+            return -1;
+
+        ext =
+            bpf_dynptr_slice(&ctx->dynptr, ctx->l4_offset, &_ext, sizeof(_ext));
+        if (!ext)
+            return -1;
+
+        hdrlen = ext->hdrlen;
 
         if (next_hdr_type == IPPROTO_AH) {
             offset = EH_AH_OFFSET;
@@ -84,5 +94,7 @@ __u8 bf_parse_ipv6(struct bf_runtime *ctx)
         next_hdr_type = ext->nexthdr;
     }
 
-    return next_hdr_type;
+out:
+    ctx->ipv6_eh = ipv6_eh;
+    return ret;
 }

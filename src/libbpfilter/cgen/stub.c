@@ -38,6 +38,46 @@
               IPPROTO_AH, IPPROTO_DSTOPTS))
 
 /**
+ * @brief Emit a conditional parser error exit.
+ *
+ * When the success jump is taken, parsing continues. Otherwise, the program
+ * increments the error counter, prints the diagnostic in verbose BPF mode,
+ * and exits with the hook's drop verdict.
+ *
+ * @param program Program to emit instructions into. Must not be NULL.
+ * @param success_jump Conditional jump taken when parsing succeeds.
+ * @param message Diagnostic to print in verbose BPF mode, or NULL.
+ * @return 0 on success, or a negative errno value on error.
+ */
+static int bf_stub_drop_error_unless(struct bf_codegen *program,
+                                     struct bpf_insn success_jump,
+                                     const char *message)
+{
+    _clean_bf_jmpctx_ struct bf_jmpctx _ = bf_jmpctx_get(program, success_jump);
+    int ret_code;
+    int r;
+
+    EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
+    EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
+    EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
+    EMIT(program,
+         BPF_MOV32_IMM(BPF_REG_3, bf_codegen_error_counter_idx(program)));
+    EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
+
+    if (message && bf_ctx_is_verbose(BF_VERBOSE_BPF))
+        EMIT_PRINT(program, message);
+
+    r = program->runtime.ops->get_verdict(BF_VERDICT_DROP, &ret_code);
+    if (r)
+        return r;
+
+    EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
+    EMIT(program, BPF_EXIT_INSN());
+
+    return 0;
+}
+
+/**
  * Generate stub to create a dynptr.
  *
  * @param program Program to generate the stub for. Must not be NULL.
@@ -49,9 +89,6 @@
 static int _bf_stub_make_ctx_dynptr(struct bf_codegen *program, int arg_reg,
                                     const char *kfunc)
 {
-    int ret_code;
-    int r;
-
     assert(program);
     assert(kfunc);
 
@@ -63,31 +100,9 @@ static int _bf_stub_make_ctx_dynptr(struct bf_codegen *program, int arg_reg,
     EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_3, BF_PROG_CTX_OFF(dynptr)));
     EMIT_KFUNC_CALL(program, kfunc);
 
-    // If the function call failed, quit the program
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 0));
-
-        // Update the error counter
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3, bf_codegen_error_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        if (bf_ctx_is_verbose(BF_VERBOSE_BPF))
-            EMIT_PRINT(program, "failed to create a new dynamic pointer");
-
-        r = program->runtime.ops->get_verdict(BF_VERDICT_ACCEPT, &ret_code);
-        if (r)
-            return r;
-
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
-        EMIT(program, BPF_EXIT_INSN());
-    }
-
-    return 0;
+    return bf_stub_drop_error_unless(program,
+                                     BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 0),
+                                     "failed to create a new dynamic pointer");
 }
 
 int bf_stub_make_ctx_xdp_dynptr(struct bf_codegen *program, int md_reg)
@@ -108,7 +123,6 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
 {
     struct bf_jmpctx ipv4;
     struct bf_jmpctx ipv6;
-    int ret_code;
     int r;
 
     assert(program);
@@ -126,29 +140,11 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
 
     EMIT_KFUNC_CALL(program, "bpf_dynptr_slice");
 
-    // If the function call failed, quit the program
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
-
-        // Update the error counter
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3, bf_codegen_error_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        if (bf_ctx_is_verbose(BF_VERBOSE_BPF))
-            EMIT_PRINT(program, "failed to create L2 dynamic pointer slice");
-
-        r = program->runtime.ops->get_verdict(BF_VERDICT_ACCEPT, &ret_code);
-        if (r)
-            return r;
-
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
-        EMIT(program, BPF_EXIT_INSN());
-    }
+    r = bf_stub_drop_error_unless(program,
+                                  BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0),
+                                  "failed to create L2 dynamic pointer slice");
+    if (r)
+        return r;
 
     // Store the L2 header address into the runtime context
     EMIT(program,
@@ -173,25 +169,10 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
     EMIT(program, BPF_MOV64_REG(BPF_REG_2, BPF_REG_7));
     EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_L2);
 
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0));
-
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3,
-                           bf_codegen_parser_drop_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        r = program->runtime.ops->get_verdict(BF_VERDICT_DROP, &ret_code);
-        if (r)
-            return r;
-
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
-        EMIT(program, BPF_EXIT_INSN());
-    }
+    r = bf_stub_drop_error_unless(
+        program, BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0), NULL);
+    if (r)
+        return r;
 
     EMIT(program, BPF_MOV32_REG(BPF_REG_7, BPF_REG_0));
     bf_jmpctx_cleanup(&ipv4);
@@ -203,7 +184,6 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
 int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 {
     _clean_bf_jmpctx_ struct bf_jmpctx _ = bf_jmpctx_default();
-    int ret_code;
     int r;
 
     assert(program);
@@ -240,28 +220,11 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
     EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_3, BF_PROG_CTX_OFF(l2)));
     EMIT_KFUNC_CALL(program, "bpf_dynptr_slice");
 
-    // If the function call failed, quit the program
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
-
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3, bf_codegen_error_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        if (bf_ctx_is_verbose(BF_VERBOSE_BPF))
-            EMIT_PRINT(program, "failed to create L3 dynamic pointer slice");
-
-        r = program->runtime.ops->get_verdict(BF_VERDICT_ACCEPT, &ret_code);
-        if (r)
-            return r;
-
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
-        EMIT(program, BPF_EXIT_INSN());
-    }
+    r = bf_stub_drop_error_unless(program,
+                                  BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0),
+                                  "failed to create L3 dynamic pointer slice");
+    if (r)
+        return r;
 
     // Store the L3 header address into the runtime context
     EMIT(program,
@@ -329,12 +292,14 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
         // Process EH
         EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
         EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        // If any rule filters on ipv6.nexthdr, store the EH in the runtime context
-        // during process, so we won't have to process the EH again.
-        if (program->runtime.chain->flags & BF_FLAG(BF_CHAIN_STORE_NEXTHDR))
-            EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6_NH);
-        else
-            EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6_EH);
+        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6);
+
+        r = bf_stub_drop_error_unless(program,
+                                      BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0),
+                                      "failed to parse IPv6 extension headers");
+        if (r)
+            return r;
+
         EMIT(program, BPF_MOV64_REG(BPF_REG_8, BPF_REG_0));
 
         ehjmp = bf_jmpctx_get(program, BPF_JMP_A(0));
@@ -365,7 +330,7 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
 
     assert(program);
 
-    /* Parse the L4 protocol and handle unuspported protocol, similarly to
+    /* Parse the L4 protocol and handle unsupported protocols, similarly to
      * bf_stub_parse_l3_hdr() above. */
     {
         _clean_bf_swich_ struct bf_swich swich =
@@ -399,30 +364,13 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
     EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_3, BF_PROG_CTX_OFF(l4)));
     EMIT_KFUNC_CALL(program, "bpf_dynptr_slice");
 
-    /* If the function call failed (e.g. the packet is too short), continue as
-     * if the L4 protocol was not supported: the rules and the chain policy
-     * still apply. */
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
+    r = bf_stub_drop_error_unless(program,
+                                  BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0),
+                                  "failed to create L4 dynamic pointer slice");
+    if (r)
+        return r;
 
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3, bf_codegen_error_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        if (bf_ctx_is_verbose(BF_VERBOSE_BPF))
-            EMIT_PRINT(program, "failed to create L4 dynamic pointer slice");
-
-        /* No L4 protocol (r8 = 0) and no L4 header (r0 = NULL, the calls
-         * above overwrote r0). */
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_8, 0));
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, 0));
-    }
-
-    // Store the L4 header address (NULL on failure) into the runtime context
+    // Store the L4 header address into the runtime context
     EMIT(program,
          BPF_STX_MEM(BPF_DW, BPF_REG_10, BPF_REG_0, BF_PROG_CTX_OFF(l4_hdr)));
 

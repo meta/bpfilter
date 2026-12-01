@@ -12,7 +12,7 @@ Let's use the chain created in :doc:`block-addresses` as an example:
 
     $ sudo bfcli chain get --name block_sources
     chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
-        counters policy 8 packets 628 bytes; error 0 packets 0 bytes; parser-drop 0 packets 0 bytes
+        counters policy 8 packets 628 bytes; error 0 packets 0 bytes
         set blocklist (ip4.saddr) in {
             192.0.2.1
             192.0.2.2
@@ -26,9 +26,11 @@ Let's use the chain created in :doc:`block-addresses` as an example:
 It shows the number of packets and bytes that matched the rule.
 The chain's ``policy`` counter records packets that reached the policy.
 The ``error`` counter records processing errors.
-Packet hooks display a ``parser-drop`` counter for packets dropped before rule evaluation because they fail parser requirements.
+On packet hooks, the ``error`` counter includes packets that are malformed or that bpfilter cannot process.
 On XDP and TC, bpfilter parses up to 16 in-frame 802.1Q or 802.1ad tags.
 It drops and counts frames with a truncated VLAN tag or more than 16 tags.
+bpfilter parses up to 12 supported IPv6 extension headers per packet.
+It drops packets that exceed this limit and counts them as errors.
 
 If you want to print all your chains at once, use ``sudo bfcli ruleset get``. Both commands accept ``--no-set-content``, which helps when large sets make the output unreadable.
 

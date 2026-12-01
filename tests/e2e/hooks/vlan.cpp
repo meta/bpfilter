@@ -66,8 +66,8 @@ static void vlan_depth(void **state)
         bft_assert_counter_eq(name, 0, 3, -1);
         bft_assert_counter_eq(name, 1, 2, -1);
         assert_ok(bf_chain_get(name, &chain, &hookopts));
-        assert_int_equal(chain->parser_drop_counters.count, 2);
-        assert_int_equal(chain->parser_drop_counters.size,
+        assert_int_equal(chain->error_counters.count, 2);
+        assert_int_equal(chain->error_counters.size,
                          over_limit.len + truncated.len);
     }
 }
