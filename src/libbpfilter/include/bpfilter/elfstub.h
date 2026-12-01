@@ -80,30 +80,17 @@ struct bpf_insn;
 enum bf_elfstub_id
 {
     /**
-     * Parse IPv6 extension headers.
+     * Parse IPv6 extension headers and record their types in the runtime context.
      *
      * `int bf_parse_ipv6(struct bf_runtime *ctx)`
      *
      * **Parameters**
      * - `ctx`: address of the `bf_runtime` context of the program.
      *
-     * **Return** The L4 protocol on success, 0 if an extension header cannot
-     *            be read, or -1 if the extension header limit is exceeded.
+     * **Return** The L4 protocol on success, or -1 if an extension header
+     *            cannot be read or the extension header limit is exceeded.
      */
-    BF_ELFSTUB_PARSE_IPV6_EH,
-
-    /**
-     * Parse IPv6 extension headers filling runtime context for ip6.nexthdr rule.
-     *
-     * `int bf_parse_ipv6(struct bf_runtime *ctx)`
-     *
-     * **Parameters**
-     * - `ctx`: address of the `bf_runtime` context of the program.
-     *
-     * **Return** The L4 protocol on success, the current next header type if
-     *            a read fails, or -1 if the extension header limit is exceeded.
-     */
-    BF_ELFSTUB_PARSE_IPV6_NH,
+    BF_ELFSTUB_PARSE_IPV6,
 
     /**
      * Update the counters for a given rule.

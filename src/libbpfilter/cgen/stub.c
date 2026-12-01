@@ -292,16 +292,11 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
         // Process EH
         EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
         EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        // If any rule filters on ipv6.nexthdr, store the EH in the runtime context
-        // during process, so we won't have to process the EH again.
-        if (program->runtime.chain->flags & BF_FLAG(BF_CHAIN_STORE_NEXTHDR))
-            EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6_NH);
-        else
-            EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6_EH);
+        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6);
 
         r = bf_stub_drop_error_unless(program,
                                       BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0),
-                                      "IPv6 extension header limit exceeded");
+                                      "failed to parse IPv6 extension headers");
         if (r)
             return r;
 

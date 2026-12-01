@@ -19,9 +19,13 @@ static void drop_unreadable_headers(void **state)
     auto ipv4 = bft::Ethernet {} / bft::VLAN {} / bft::IPv4 {} / bft::TCP {};
     auto ipv6 = bft::Ethernet {} / bft::VLAN {} / bft::IPv6 {} / bft::TCP {};
     auto tcp = ipv6;
+    auto ipv6_extension =
+        bft::Ethernet {} / bft::VLAN {} / bft::IPv6 {} / bft::IPv6HopByHop {};
 
     ipv4.len = ETH_HLEN + bft::VLAN::size() + sizeof(struct iphdr) - 1;
     ipv6.len = ETH_HLEN + bft::VLAN::size() + sizeof(struct ipv6hdr) - 1;
+    ipv6_extension.len =
+        ETH_HLEN + bft::VLAN::size() + sizeof(struct ipv6hdr) + 1;
     --tcp.len;
 
     bft::assert_prog_run(
@@ -30,6 +34,7 @@ static void drop_unreadable_headers(void **state)
         {
             {ipv4, BF_VERDICT_DROP, {{bft::Error, 1}}},
             {ipv6, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {ipv6_extension, BF_VERDICT_DROP, {{bft::Error, 1}}},
             {tcp, BF_VERDICT_DROP, {{bft::Error, 1}}},
         });
 }
@@ -65,7 +70,7 @@ static void ipv6_extension_limit(void **state)
         bf::Chain("ipv6_extension_limit", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
             << bf::Rule(BF_VERDICT_ACCEPT,
                         {bf::Matcher(BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
-                                     {bft::TCP::ip_proto})},
+                                     {bft::IPv6HopByHop::ip_proto})},
                         bf_counter()),
         packets);
 }
