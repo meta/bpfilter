@@ -94,20 +94,25 @@ int bf_bpf_map_lookup_elem(int fd, const void *key, void *value)
     return bf_bpf(BF_BPF_MAP_LOOKUP_ELEM, &attr);
 }
 
-int bf_bpf_map_get_info(int fd, struct bpf_map_info *info)
+int bf_bpf_obj_get_info(int fd, void *info, uint32_t info_len)
 {
     union bpf_attr attr;
 
     assert(info);
 
     memset(&attr, 0, sizeof(attr));
-    memset(info, 0, sizeof(*info));
+    memset(info, 0, info_len);
 
     attr.info.bpf_fd = fd;
-    attr.info.info_len = sizeof(*info);
+    attr.info.info_len = info_len;
     attr.info.info = bf_ptr_to_u64(info);
 
     return bf_bpf(BF_BPF_OBJ_GET_INFO_BY_FD, &attr);
+}
+
+int bf_bpf_map_get_info(int fd, struct bpf_map_info *info)
+{
+    return bf_bpf_obj_get_info(fd, info, sizeof(*info));
 }
 
 int bf_bpf_obj_pin(const char *path, int fd, int dir_fd)
