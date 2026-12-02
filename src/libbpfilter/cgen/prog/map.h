@@ -32,6 +32,12 @@ enum bf_map_type
 
 #define BF_PIN_PATH_LEN 64
 
+#define BF_COUNTER_MAP_NAME "bf_cmap"
+#define BF_PRINTER_MAP_NAME "bf_pmap"
+#define BF_LOG_MAP_NAME "bf_lmap"
+#define BF_STATE_MAP_NAME "bf_smap"
+#define BF_SET_MAP_PREFIX "bf_set_"
+
 struct bf_map
 {
     enum bf_map_type type;
