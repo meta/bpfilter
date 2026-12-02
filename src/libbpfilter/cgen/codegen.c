@@ -570,11 +570,15 @@ static int _bf_codegen_generate_log(struct bf_codegen *program,
     }
 
     if (rule->log_rate_ns) {
+        /* bpf_ktime_get_ns() stays below 2^63, so capping the rate at
+         * INT64_MAX keeps next_log_ts from wrapping without changing when
+         * the rule logs. */
+        const uint64_t rate = bf_min(rule->log_rate_ns, (uint64_t)INT64_MAX);
         const struct bpf_insn rate_insn[2] = {
-            BPF_LD_IMM64(BPF_REG_1, rule->log_rate_ns),
+            BPF_LD_IMM64(BPF_REG_1, rate),
         };
 
-        /* Rate-limited log: check last_log_ts in the state map before logging.
+        /* Rate-limited log: check next_log_ts in the state map before logging.
          *
          * R9 (callee-saved) holds the pointer to this rule's state entry
          * across the bpf_ktime_get_ns() call. */
@@ -595,18 +599,17 @@ static int _bf_codegen_generate_log(struct bf_codegen *program,
         EMIT(program, BPF_EMIT_CALL(BPF_FUNC_ktime_get_ns));
 
         EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_9, 0));
-        EMIT(program, BPF_MOV64_REG(BPF_REG_2, BPF_REG_0));
-        EMIT(program, BPF_ALU64_REG(BPF_SUB, BPF_REG_2, BPF_REG_1));
 
-        // Load log_rate_ns as a 64-bit immediate into R1.
+        // Skip the log while bpf_ktime_get_ns() is below next_log_ts.
+        rate_ctx = bf_jmpctx_get(program,
+                                 BPF_JMP_REG(BPF_JLT, BPF_REG_0, BPF_REG_1, 0));
+
+        // Load the rate as a 64-bit immediate into R1.
         EMIT(program, rate_insn[0]);
         EMIT(program, rate_insn[1]);
 
-        // Skip the log while delta is smaller than log_rate_ns.
-        rate_ctx = bf_jmpctx_get(program,
-                                 BPF_JMP_REG(BPF_JLT, BPF_REG_2, BPF_REG_1, 0));
-
-        EMIT(program, BPF_STX_MEM(BPF_DW, BPF_REG_9, BPF_REG_0, 0));
+        EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_1, BPF_REG_0));
+        EMIT(program, BPF_STX_MEM(BPF_DW, BPF_REG_9, BPF_REG_1, 0));
     }
 
     r = program->runtime.ops->gen_inline_log(program, rule);

@@ -123,7 +123,7 @@ static struct bf_btf *_bf_map_make_btf(const struct bf_map *map)
         u32_id = btf__add_int(kbtf, "u32", 4, 0);
         rule_state_id = btf__add_struct(kbtf, "bf_rule_state",
                                         sizeof(struct bf_rule_state));
-        btf__add_field(kbtf, "last_log_ts", 1, 0, 0);
+        btf__add_field(kbtf, "next_log_ts", 1, 0, 0);
         btf->key_type_id = u32_id;
         btf->value_type_id =
             btf__add_array(kbtf, u32_id, rule_state_id,
