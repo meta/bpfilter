@@ -27,6 +27,8 @@ struct bf_counter;
  * keeping the BPF objects alive.
  */
 
+#define BF_PROG_NAME "bf_prog"
+
 /**
  * BPF object handle.
  *
