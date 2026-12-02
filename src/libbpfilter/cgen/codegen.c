@@ -62,11 +62,6 @@
 #define _BF_LOG_MAP_N_ENTRIES 1000
 #define _BF_LOG_MAP_SIZE                                                       \
     _bf_round_next_power_of_2(sizeof(struct bf_log) * _BF_LOG_MAP_N_ENTRIES)
-#define _BF_SET_MAP_PREFIX "bf_set_"
-#define _BF_COUNTER_MAP_NAME "bf_cmap"
-#define _BF_PRINTER_MAP_NAME "bf_pmap"
-#define _BF_LOG_MAP_NAME "bf_lmap"
-#define _BF_STATE_MAP_NAME "bf_smap"
 
 static inline size_t _bf_round_next_power_of_2(size_t value)
 {
@@ -1012,7 +1007,7 @@ static int _bf_codegen_load_printer_map(struct bf_codegen *program)
     if (r)
         return bf_err_r(r, "failed to assemble printer map string");
 
-    r = bf_map_new(&program->handle->pmap, _BF_PRINTER_MAP_NAME,
+    r = bf_map_new(&program->handle->pmap, BF_PRINTER_MAP_NAME,
                    BF_MAP_TYPE_PRINTER, sizeof(uint32_t), pstr_len, 1);
     if (r)
         return bf_err_r(r, "failed to create the printer bf_map object");
@@ -1034,7 +1029,7 @@ static int _bf_codegen_load_counters_map(struct bf_codegen *program)
 
     assert(program);
 
-    r = bf_map_new(&program->handle->cmap, _BF_COUNTER_MAP_NAME,
+    r = bf_map_new(&program->handle->cmap, BF_COUNTER_MAP_NAME,
                    BF_MAP_TYPE_COUNTERS, sizeof(uint32_t),
                    sizeof(struct bf_counter),
                    bf_codegen_parser_drop_counter_idx(program) + 1);
@@ -1060,8 +1055,8 @@ static int _bf_codegen_load_log_map(struct bf_codegen *program)
 
     // The handle might already reuse the log map of the program it replaces
     if (!program->handle->lmap) {
-        r = bf_map_new(&program->handle->lmap, _BF_LOG_MAP_NAME,
-                       BF_MAP_TYPE_LOG, 0, 0, _BF_LOG_MAP_SIZE);
+        r = bf_map_new(&program->handle->lmap, BF_LOG_MAP_NAME, BF_MAP_TYPE_LOG,
+                       0, 0, _BF_LOG_MAP_SIZE);
         if (r)
             return bf_err_r(r, "failed to create the log bf_map object");
     }
@@ -1087,9 +1082,8 @@ static int _bf_codegen_load_state_map(struct bf_codegen *program)
     if (n_rules == 0)
         return 0;
 
-    r = bf_map_new(&program->handle->smap, _BF_STATE_MAP_NAME,
-                   BF_MAP_TYPE_STATE, sizeof(uint32_t),
-                   n_rules * sizeof(struct bf_rule_state), 1);
+    r = bf_map_new(&program->handle->smap, BF_STATE_MAP_NAME, BF_MAP_TYPE_STATE,
+                   sizeof(uint32_t), n_rules * sizeof(struct bf_rule_state), 1);
     if (r)
         return bf_err_r(r, "failed to create the state bf_map object");
 
@@ -1233,7 +1227,7 @@ static int _bf_codegen_load_sets_maps(struct bf_codegen *new_prog)
         }
 
         // Create the BPF map from the computed keys and values.
-        (void)snprintf(name, BPF_OBJ_NAME_LEN, _BF_SET_MAP_PREFIX "%04x",
+        (void)snprintf(name, BPF_OBJ_NAME_LEN, BF_SET_MAP_PREFIX "%04x",
                        (uint16_t)map_idx++);
 
         r = bf_map_new_from_set(&new_map, name, key_set, n_map_elems,

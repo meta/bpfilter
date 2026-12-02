@@ -67,6 +67,8 @@ int bf_handle_new_from_pack(struct bf_handle **handle, struct bf_lock *lock,
     r = bf_rpack_kv_str(node, "prog_name", &name);
     if (r)
         return bf_rpack_key_err(r, "bf_handle.name");
+    if (!bf_streq(name, BF_PROG_NAME))
+        return bf_err_r(-EINVAL, "invalid BPF program name '%s'", name);
 
     r = bf_handle_new(&_handle, name);
     if (r)

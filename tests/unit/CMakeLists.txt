@@ -77,6 +77,8 @@ add_custom_target(unit
 
 bf_add_c_test(unit libbpfilter/bpf.c)
 bf_add_c_test(unit libbpfilter/btf.c)
+bf_add_c_test(unit libbpfilter/cgen/handle.c)
+bf_add_c_test(unit libbpfilter/cgen/prog/map.c)
 bf_add_c_test(unit libbpfilter/chain.c)
 bf_add_c_test(unit libbpfilter/api.c)
 bf_add_c_test(unit libbpfilter/counter.c)

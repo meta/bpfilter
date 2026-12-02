@@ -24,8 +24,6 @@
 #include "core/lock.h"
 #include "state.h"
 
-#define _BF_PROG_NAME "bf_prog"
-
 static int copy_hookopts(struct bf_hookopts **dest,
                          const struct bf_hookopts *src)
 {
@@ -182,7 +180,7 @@ int bf_ruleset_set(bf_list *chains, bf_list *hookopts)
                 goto err_load;
         }
 
-        r = bf_handle_new(&handle, _BF_PROG_NAME);
+        r = bf_handle_new(&handle, BF_PROG_NAME);
         if (r)
             goto err_load;
 
@@ -296,7 +294,7 @@ int bf_chain_set(struct bf_chain *chain, struct bf_hookopts *hookopts)
             return r;
     }
 
-    r = bf_handle_new(&handle, _BF_PROG_NAME);
+    r = bf_handle_new(&handle, BF_PROG_NAME);
     if (r)
         return r;
 
@@ -437,7 +435,7 @@ int bf_chain_load(struct bf_chain *chain)
     if (r)
         return r;
 
-    r = bf_handle_new(&handle, _BF_PROG_NAME);
+    r = bf_handle_new(&handle, BF_PROG_NAME);
     if (r)
         return r;
 
@@ -541,7 +539,7 @@ static int _bf_chain_update(struct bf_lock *lock,
     assert(old_handle);
     assert(chain);
 
-    r = bf_handle_new(&handle, _BF_PROG_NAME);
+    r = bf_handle_new(&handle, BF_PROG_NAME);
     if (r)
         return r;
 

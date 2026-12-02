@@ -248,6 +248,29 @@ int bf_map_new_from_set(struct bf_map **map, const char *name,
                        set->elem_size, value_size, n_elems);
 }
 
+static bool _bf_map_name_is_valid(enum bf_map_type type, const char *name)
+{
+    const size_t prefix_len = sizeof(BF_SET_MAP_PREFIX) - 1;
+
+    switch (type) {
+    case BF_MAP_TYPE_COUNTERS:
+        return bf_streq(name, BF_COUNTER_MAP_NAME);
+    case BF_MAP_TYPE_PRINTER:
+        return bf_streq(name, BF_PRINTER_MAP_NAME);
+    case BF_MAP_TYPE_LOG:
+        return bf_streq(name, BF_LOG_MAP_NAME);
+    case BF_MAP_TYPE_STATE:
+        return bf_streq(name, BF_STATE_MAP_NAME);
+    case BF_MAP_TYPE_SET:
+        if (!bf_strneq(name, BF_SET_MAP_PREFIX, prefix_len))
+            return false;
+        name += prefix_len;
+        return strlen(name) == 4 && strspn(name, "0123456789abcdef") == 4;
+    default:
+        return false;
+    }
+}
+
 int bf_map_new_from_pack(struct bf_map **map, int dir_fd, bf_rpack_node_t node)
 {
     _free_bf_map_ struct bf_map *_map = NULL;
@@ -268,13 +291,13 @@ int bf_map_new_from_pack(struct bf_map **map, int dir_fd, bf_rpack_node_t node)
     r = bf_rpack_kv_str(node, "name", &name);
     if (r)
         return bf_rpack_key_err(r, "bf_map.name");
-    if (strlen(name) == 0)
-        return bf_err_r(-EINVAL, "map name can't be empty");
     bf_strncpy(_map->name, BPF_OBJ_NAME_LEN, name);
 
     r = bf_rpack_kv_enum(node, "type", &_map->type, 0, _BF_MAP_TYPE_MAX);
     if (r)
         return bf_rpack_key_err(r, "bf_map.type");
+    if (!_bf_map_name_is_valid(_map->type, name))
+        return bf_err_r(-EINVAL, "invalid BPF map name '%s'", name);
 
     r = bf_rpack_kv_enum(node, "bpf_type", &_map->bpf_type, 0,
                          __MAX_BPF_MAP_TYPE);
