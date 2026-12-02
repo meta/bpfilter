@@ -67,10 +67,11 @@ int bf_link_new(struct bf_link **link, const char *name, enum bf_hook hook,
  *        On failure, `*link` is unchanged. Can't be NULL.
  * @param dir_fd File descriptor of the directory containing the link's pin.
  *        Must be a valid file descriptor.
+ * @param prog_id ID of the BPF program the link must attach.
  * @param node Node containing the serialized link. Can't be NULL.
  * @return 0 on success, or a negative errno value on error.
  */
-int bf_link_new_from_pack(struct bf_link **link, int dir_fd,
+int bf_link_new_from_pack(struct bf_link **link, int dir_fd, uint32_t prog_id,
                           bf_rpack_node_t node);
 
 /**

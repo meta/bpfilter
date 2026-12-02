@@ -116,7 +116,26 @@ int bf_link_new(struct bf_link **link, const char *name, enum bf_hook hook,
     return 0;
 }
 
-int bf_link_new_from_pack(struct bf_link **link, int dir_fd,
+/**
+ * @brief Check that a restored link attaches the program `prog_id`.
+ *
+ * @param fd File descriptor of the link.
+ * @param prog_id ID of the BPF program the link must attach.
+ * @return 0 if the link matches, or a negative errno value otherwise.
+ */
+static int _bf_link_check(int fd, uint32_t prog_id)
+{
+    struct bpf_link_info info;
+    int r;
+
+    r = bf_bpf_obj_get_info(fd, &info, sizeof(info));
+    if (r < 0)
+        return r;
+
+    return info.prog_id == prog_id ? 0 : -EINVAL;
+}
+
+int bf_link_new_from_pack(struct bf_link **link, int dir_fd, uint32_t prog_id,
                           bf_rpack_node_t node)
 {
     _free_bf_link_ struct bf_link *_link = NULL;
@@ -153,10 +172,22 @@ int bf_link_new_from_pack(struct bf_link **link, int dir_fd,
     if (r)
         return bf_err_r(r, "failed to open pinned BPF link 'bf_link'");
 
+    r = _bf_link_check(_link->fd, prog_id);
+    if (r)
+        return bf_err_r(r, "pinned BPF link 'bf_link' doesn't match the chain");
+
     r = bf_bpf_obj_get("bf_link_extra", dir_fd, &_link->fd_extra);
     if (r && r != -ENOENT) {
         return bf_err_r(r,
                         "failed to open pinned extra BPF link 'bf_link_extra'");
+    }
+
+    if (_link->fd_extra >= 0) {
+        r = _bf_link_check(_link->fd_extra, prog_id);
+        if (r) {
+            return bf_err_r(
+                r, "pinned BPF link 'bf_link_extra' doesn't match the chain");
+        }
     }
 
     *link = TAKE_PTR(_link);

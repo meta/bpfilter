@@ -34,6 +34,8 @@ static void _bf_state_free_dir(DIR **dir)
 int bf_state_pack(const struct bf_chain *chain, const struct bf_handle *handle,
                   bf_wpack_t *pack)
 {
+    int r;
+
     assert(chain);
     assert(handle);
     assert(pack);
@@ -43,7 +45,9 @@ int bf_state_pack(const struct bf_chain *chain, const struct bf_handle *handle,
     bf_wpack_close_object(pack);
 
     bf_wpack_open_object(pack, "handle");
-    bf_handle_pack(handle, pack);
+    r = bf_handle_pack(handle, pack);
+    if (r)
+        return r;
     bf_wpack_close_object(pack);
 
     return bf_wpack_is_valid(pack) ? 0 : -EINVAL;
@@ -119,6 +123,12 @@ static int _bf_state_unpack(struct bf_lock *lock, bf_rpack_node_t node,
     r = bf_chain_new_from_pack(&_chain, child);
     if (r)
         return bf_rpack_key_err(r, "state.chain");
+
+    if (!bf_streq(_chain->name, lock->chain_name)) {
+        return bf_err_r(-EINVAL,
+                        "serialized chain '%s' doesn't match directory '%s'",
+                        _chain->name, lock->chain_name);
+    }
 
     r = bf_rpack_kv_node(node, "handle", &child);
     if (r)

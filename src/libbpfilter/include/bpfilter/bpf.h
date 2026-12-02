@@ -54,6 +54,17 @@ int bf_bpf_prog_load(const char *name, enum bf_bpf_prog_type prog_type,
 int bf_bpf_map_lookup_elem(int fd, const void *key, void *value);
 
 /**
+ * @brief Get information about a BPF object.
+ *
+ * @param fd File descriptor of the object. Must be valid.
+ * @param info Info structure for the object's type (e.g.
+ *        `struct bpf_prog_info`) to fill. Can't be NULL.
+ * @param info_len Size of `info`.
+ * @return 0 on success, or negative errno value on failure.
+ */
+int bf_bpf_obj_get_info(int fd, void *info, uint32_t info_len);
+
+/**
  * @brief Get information about a BPF map.
  *
  * @param fd File descriptor of the map. Must be valid.
