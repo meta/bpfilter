@@ -13,6 +13,7 @@
 
 #include "bpfilter/dump.h"
 #include "bpfilter/pack.h"
+#include "bpfilter/runtime.h"
 #include "fake.h"
 #include "test.h"
 
@@ -454,6 +455,70 @@ static void unpack_without_negate_defaults_false(void **state)
     assert_false(bf_matcher_get_negate(matcher));
     assert_int_equal(bf_matcher_payload_len(matcher), sizeof(port));
     assert_memory_equal(bf_matcher_payload(matcher), &port, sizeof(port));
+}
+
+static void unpack_invalid_payload(void **state)
+{
+    struct bf_ip4_lpm_key ip4_net = {.prefixlen = 33};
+    struct bf_ip6_lpm_key ip6_net = {.prefixlen = 129};
+    uint8_t addr[4] = {};
+    const struct
+    {
+        enum bf_matcher_type type;
+        enum bf_matcher_op op;
+        const void *payload;
+        size_t payload_len;
+    } cases[] = {
+        {BF_MATCHER_IP6_SADDR, BF_MATCHER_EQ, addr, sizeof(uint32_t)},
+        {BF_MATCHER_IP4_SADDR, BF_MATCHER_RANGE, addr, sizeof(uint32_t)},
+        {BF_MATCHER_IP4_SNET, BF_MATCHER_EQ, &ip4_net, sizeof(ip4_net)},
+        {BF_MATCHER_IP4_DNET, BF_MATCHER_IN, &ip4_net, sizeof(ip4_net)},
+        {BF_MATCHER_IP6_SNET, BF_MATCHER_EQ, &ip6_net, sizeof(ip6_net)},
+        {BF_MATCHER_IP6_DNET, BF_MATCHER_IN, &ip6_net, sizeof(ip6_net)},
+    };
+
+    (void)state;
+
+    for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+        _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+        _free_bf_wpack_ bf_wpack_t *wpack = NULL;
+        _free_bf_rpack_ bf_rpack_t *rpack = NULL;
+        const void *data;
+        size_t data_len;
+
+        assert_ok(bf_wpack_new(&wpack));
+        bf_wpack_kv_int(wpack, "type", cases[i].type);
+        bf_wpack_kv_int(wpack, "op", cases[i].op);
+        bf_wpack_kv_bin(wpack, "payload", cases[i].payload,
+                        cases[i].payload_len);
+        assert_ok(bf_wpack_get_data(wpack, &data, &data_len));
+
+        assert_ok(bf_rpack_new(&rpack, data, data_len));
+        assert_err(
+            bf_matcher_new_from_pack(&matcher, bf_rpack_root(rpack), NULL));
+        assert_null(matcher);
+    }
+}
+
+static void unpack_meta_l4_proto(void **state)
+{
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    _free_bf_wpack_ bf_wpack_t *wpack = NULL;
+    _free_bf_rpack_ bf_rpack_t *rpack = NULL;
+    uint8_t proto = IPPROTO_TCP;
+    const void *data;
+    size_t data_len;
+
+    (void)state;
+
+    assert_ok(bf_wpack_new(&wpack));
+    bf_wpack_kv_int(wpack, "type", BF_MATCHER_META_L4_PROTO);
+    bf_wpack_kv_int(wpack, "op", BF_MATCHER_EQ);
+    bf_wpack_kv_bin(wpack, "payload", &proto, sizeof(proto));
+    assert_ok(bf_wpack_get_data(wpack, &data, &data_len));
+
+    assert_ok(bf_rpack_new(&rpack, data, data_len));
+    assert_ok(bf_matcher_new_from_pack(&matcher, bf_rpack_root(rpack), NULL));
 }
 
 static void dump(void **state)
@@ -2249,6 +2314,8 @@ int main(void)
         cmocka_unit_test(pack_and_unpack_small_payload),
         cmocka_unit_test(pack_and_unpack_with_negate),
         cmocka_unit_test(unpack_without_negate_defaults_false),
+        cmocka_unit_test(unpack_invalid_payload),
+        cmocka_unit_test(unpack_meta_l4_proto),
         cmocka_unit_test(dump),
         cmocka_unit_test(dump_small_payload),
         cmocka_unit_test(dump_ipv4_addr),
