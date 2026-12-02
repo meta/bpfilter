@@ -55,6 +55,7 @@ int bf_handle_new_from_pack(struct bf_handle **handle, struct bf_lock *lock,
     _free_bf_handle_ struct bf_handle *_handle = NULL;
     _cleanup_free_ char *name = NULL;
     bf_rpack_node_t child, array_node;
+    struct bpf_prog_info prog_info;
     int dir_fd;
     int r;
 
@@ -75,11 +76,29 @@ int bf_handle_new_from_pack(struct bf_handle **handle, struct bf_lock *lock,
     if (r < 0)
         return bf_err_r(r, "failed to restore bf_handle.prog_fd from pin");
 
+    r = bf_bpf_obj_get_info(_handle->prog_fd, &prog_info, sizeof(prog_info));
+    if (r < 0)
+        return bf_err_r(r, "failed to get info of restored BPF program");
+
+    if (bf_rpack_kv_contains(node, "prog_id")) {
+        uint32_t prog_id;
+
+        r = bf_rpack_kv_u32(node, "prog_id", &prog_id);
+        if (r)
+            return bf_rpack_key_err(r, "bf_handle.prog_id");
+
+        if (prog_id != prog_info.id) {
+            return bf_err_r(
+                -EINVAL,
+                "pinned BPF program 'bf_prog' doesn't match the chain");
+        }
+    }
+
     r = bf_rpack_kv_node(node, "link", &child);
     if (r)
         return bf_rpack_key_err(r, "bf_handle.link");
     if (!bf_rpack_is_nil(child)) {
-        r = bf_link_new_from_pack(&_handle->link, dir_fd, child);
+        r = bf_link_new_from_pack(&_handle->link, dir_fd, prog_info.id, child);
         if (r)
             return bf_rpack_key_err(r, "bf_handle.link");
     }
@@ -170,6 +189,17 @@ int bf_handle_pack(const struct bf_handle *handle, bf_wpack_t *pack)
     assert(pack);
 
     bf_wpack_kv_str(pack, "prog_name", handle->prog_name);
+
+    if (handle->prog_fd >= 0) {
+        struct bpf_prog_info prog_info;
+        int r;
+
+        r = bf_bpf_obj_get_info(handle->prog_fd, &prog_info, sizeof(prog_info));
+        if (r < 0)
+            return r;
+
+        bf_wpack_kv_u32(pack, "prog_id", prog_info.id);
+    }
 
     if (handle->link) {
         bf_wpack_open_object(pack, "link");
