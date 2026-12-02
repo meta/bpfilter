@@ -897,7 +897,7 @@ static struct bf_matcher_meta _bf_matcher_metas[_BF_MATCHER_TYPE_MAX] = {
             .layer = BF_MATCHER_NO_LAYER,
             .ops =
                 {
-                    BF_MATCHER_OPS(BF_MATCHER_EQ, sizeof(uint16_t),
+                    BF_MATCHER_OPS(BF_MATCHER_EQ, sizeof(uint8_t),
                                    _bf_parse_l4_proto, _bf_print_l4_proto),
                 },
         },
@@ -1587,9 +1587,31 @@ int bf_matcher_new_from_pack(struct bf_matcher **matcher, bf_rpack_node_t node,
         payload = set;
         payload_len = sizeof(*set);
     } else {
+        const struct bf_matcher_ops *ops = bf_matcher_get_ops(type, op);
+
         r = bf_rpack_kv_bin(node, "payload", &payload, &payload_len);
         if (r)
             return bf_rpack_key_err(r, "bf_matcher.payload");
+
+        if (!ops || payload_len < ops->ref_payload_size) {
+            return bf_err_r(-EINVAL, "invalid payload for matcher '%s %s'",
+                            bf_matcher_type_to_str(type),
+                            bf_matcher_op_to_str(op));
+        }
+
+        if (type == BF_MATCHER_IP4_SNET || type == BF_MATCHER_IP4_DNET ||
+            type == BF_MATCHER_IP6_SNET || type == BF_MATCHER_IP6_DNET) {
+            const struct bf_matcher_meta *meta = bf_matcher_get_meta(type);
+            uint32_t prefixlen;
+
+            // The payload is a bf_ip4_lpm_key or bf_ip6_lpm_key
+            memcpy(&prefixlen, payload, sizeof(prefixlen));
+            if (prefixlen > meta->hdr_payload_size * CHAR_BIT) {
+                return bf_err_r(-EINVAL,
+                                "invalid prefix length %u for matcher '%s'",
+                                prefixlen, bf_matcher_type_to_str(type));
+            }
+        }
     }
 
     if (type == BF_MATCHER_SET)
