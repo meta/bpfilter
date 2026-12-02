@@ -111,6 +111,7 @@ bf_add_e2e_shell_test(e2e namespace/netns_to_host.sh ROOT)
 bf_add_e2e_shell_test(e2e persistence/pin_updated_chain.sh ROOT)
 bf_add_e2e_shell_test(e2e persistence/restore_attached.sh ROOT)
 bf_add_e2e_shell_test(e2e persistence/restore_non_attached.sh ROOT)
+bf_add_e2e_shell_test(e2e persistence/restore_replaced_map.sh ROOT)
 
 bf_add_e2e_shell_test(e2e parsing/icmp_code.sh)
 bf_add_e2e_shell_test(e2e parsing/icmp_type.sh)

@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <bpfilter/bpf.h>
+#include <bpfilter/bpf_types.h>
 #include <bpfilter/chain.h>
 #include <bpfilter/core/list.h>
 #include <bpfilter/counter.h>
@@ -88,9 +89,19 @@ int bf_handle_new_from_pack(struct bf_handle **handle, struct bf_lock *lock,
     if (r)
         return bf_rpack_key_err(r, "bf_handle.cmap");
     if (!bf_rpack_is_nil(child)) {
+        struct bpf_map_info info;
+
         r = bf_map_new_from_pack(&_handle->cmap, dir_fd, child);
         if (r)
             return bf_rpack_key_err(r, "bf_handle.cmap");
+
+        r = bf_bpf_map_get_info(_handle->cmap->fd, &info);
+        if (r)
+            return bf_err_r(r, "failed to get counters map info");
+
+        if (info.type != BF_BPF_MAP_TYPE_PERCPU_ARRAY ||
+            info.value_size != sizeof(struct bf_counter))
+            return bf_err_r(-EINVAL, "unexpected counters map");
     }
 
     r = bf_rpack_kv_node(node, "pmap", &child);
