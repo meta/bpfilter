@@ -1,7 +1,6 @@
 ---
 name: release-notes
 description: Write the Markdown release notes of a bpfilter release with tools/release-data and tools/release-notes-template.md. Use it whenever the user asks to write, draft, or update the release notes, the changelog, or the GitHub release text of a bpfilter version, tag, or commit range.
-argument-hint: "[[START] END]"
 ---
 
 # Write the release notes
@@ -20,10 +19,11 @@ Don't publish the release: the user reviews the notes first.
 
 ## 1. Collect the data
 
-From the root of the repository, run:
+Run from the repository root. Add any supplied refs as separate arguments to `tools/release-data`.
 
 ```bash
-data=$(mktemp --suffix=.json) && tools/release-data $ARGUMENTS > "$data" && echo "$data"
+release_data=$(mktemp --suffix=.json)
+tools/release-data > "$release_data" && printf '%s\n' "$release_data"
 ```
 
 The command prints the path of the data file. Replace DATA with this path in
@@ -93,7 +93,7 @@ Generate the two contributor sections instead of writing them by hand:
 jq -r '.contributors[] | if .login then "- @\(.login)" else "- \(.name) (no login)" end' DATA
 
 # New contributors, with their earliest merged pull request.
-jq -r -f .claude/skills/release-notes/new-contributors.jq DATA
+jq -r -f .agents/skills/release-notes/new-contributors.jq DATA
 ```
 
 Replace each "(no login)" marker with the login you confirmed in step 3. If
