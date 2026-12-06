@@ -1,0 +1,2291 @@
+#!/usr/bin/env python3
+"""Local web review of Git commits or rendered HTML. Python 3.9+.
+
+  review open [--bind A] [--port N] [--check-command CMD] [TARGET ...]
+                                               generate, then start: one round
+  review generate [TARGET ...]                 write the commits to commits.json
+                                               (default range: base..HEAD)
+  review start [--bind A] [--port N] FILE       start the server with that file,
+                                               print the review URL
+  review wait                                  wait for a review request or
+                                               submission, then print the action
+  review reply [--fixed | --resolve] ID TEXT
+                                               answer a comment thread
+  review note FILE                             add threads written by the agent
+                                               (a JSON list, - for stdin)
+  review progress REVIEWED [--stopped]         record how many commits the
+                                               agent has reviewed in round 1
+  review status {applying,testing,waiting}     report progress after submission
+  review check [--set CMD | --cmd CMD]         build and test each commit alone
+  review stop                                  stop the server
+  review clean                                 delete the review data, the round
+                                               refs and the check worktree
+
+Run it from the repository. The data lives in <git-dir>/review-commits/:
+commits.json (the commits), state.json (the comments, saved at each change),
+and result.json (the comments and the chosen action, written by the button).
+Use --html open PATH for rendered HTML without a commit. Its comments live
+under <git-dir>/review-html/.
+"""
+from __future__ import annotations
+
+import argparse
+import difflib
+import fcntl
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, field
+from functools import lru_cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    # The types exist for the type checker only: the script runs on Python
+    # 3.9, without typing_extensions.
+    from collections.abc import Callable
+    from http.client import HTTPResponse
+
+    from typing_extensions import Required, TypedDict, override
+
+    class Line(TypedDict, total=False):
+        """A diff line. t: "+", "-" or " ". o, n: old and new line numbers."""
+
+        t: Required[str]
+        s: Required[str]
+        o: int
+        n: int
+        m: int
+        mv: str
+        x: str
+        xm: int
+        by: list[str | int]
+
+    class Hunk(TypedDict, total=False):
+        header: Required[str]
+        lines: Required[list[Line]]
+        os: int
+        ol: int
+
+    FileEntry = TypedDict("FileEntry", {
+        "path": Required[str],
+        "old": Required[str],
+        "status": Required[str],
+        "kind": str,
+        "add": Required[int],
+        "del": Required[int],
+        "hunks": Required[list[Hunk]],
+        "gone": int,
+        "mv": int,
+        "note": str,
+    }, total=False)
+
+    class Previous(TypedDict, total=False):
+        status: Required[str]
+        short: str
+        message_diff: FileEntry | None
+        interdiff: list[FileEntry]
+        was_reviewed: bool
+        since_round: int
+
+    class Commit(TypedDict, total=False):
+        sha: Required[str]
+        short: Required[str]
+        message: Required[list[str]]
+        files: Required[list[FileEntry]]
+        merge: list[str]
+        kept: list[int]
+        prev: Previous
+        round_message_diff: FileEntry
+        round_files_changed: list[str]
+        docs: str
+
+    class Meta(TypedDict, total=False):
+        range: Required[str]
+        branch: Required[str]
+        repo: Required[str]
+        head: str
+        session_id: str
+        round: int
+        prev_round: int
+
+    class Ref(TypedDict):
+        sha: str
+        round: int
+
+    class Removed(TypedDict):
+        short: str
+        subject: str
+
+    class Data(TypedDict, total=False):
+        meta: Required[Meta]
+        commits: Required[list[Commit]]
+        final: list[FileEntry]
+        carried: dict[str, bool]
+        lineage: dict[str, str]
+        baseline: dict[str, Ref]
+        removed: list[Removed]
+        overall: list[FileEntry]
+        document: str
+        document_page: str
+
+    class Round(TypedDict, total=False):
+        round: Required[int]
+        branch: Required[str]
+        session_id: str
+        base: str
+        head: str
+        selection: list[str]
+        baseline: dict[str, Ref]
+        docs: dict[str, DocPreview]
+
+    class DocPreview(TypedDict, total=False):
+        root: Required[str]
+        token: Required[str]
+        entry: str
+        single: bool
+
+    Span = TypedDict("Span", {
+        "from": int,
+        "to": int,
+        "lines": list[str],
+        "first": "int | None",
+    }, total=False)
+
+    class Reply(TypedDict, total=False):
+        author: str
+        body: str
+        at: int
+        round: int | None
+
+    class Thread(TypedDict, total=False):
+        id: str
+        author: str
+        status: str
+        replies: list[Reply]
+        round: int | None
+        commit: str
+        sha: str
+        subject: str
+        view: str
+        kind: str
+        anchor: str
+        body: str
+        file: str
+        side: str
+        line: int
+        lineType: str
+        lineText: str
+        docPage: str
+        docBlock: str
+        docStart: int
+        docEnd: int
+        docLine: int | None
+        msgLine: int
+        range: Span
+        gone: str
+        outdated: bool
+        since: int
+        createdAt: int
+
+    class State(TypedDict, total=False):
+        round: int | None
+        document: str
+        session_id: str
+        revision: int
+        comments: list[Thread]
+        reviewed: dict[str, bool]
+        viewed: dict[str, bool]
+        deleted: list[str]
+
+    class Result(TypedDict, total=False):
+        action: Required[str]
+        comments: Required[list[Thread]]
+        reviewed: Required[dict[str, bool]]
+        agent_status: str
+
+    class HitMiss(TypedDict):
+        hit: list[int]
+        miss: list[int]
+
+    class Blind(TypedDict):
+        lines: int
+        files: list[str]
+
+    class Coverage(TypedDict):
+        lines: list[int]
+        funcs: list[int]
+        files: dict[str, HitMiss]
+        missed: list[str]
+        blind: Blind
+
+    class CheckResult(TypedDict, total=False):
+        status: Required[str]
+        cmd: Required[str]
+        code: int
+        log: str
+        tree: str | None
+        seconds: int
+        tail: str
+        cov: Coverage
+
+    class CheckConf(TypedDict, total=False):
+        cmd: str
+
+    class Pid(TypedDict, total=False):
+        pid: int
+
+    class Endpoint(TypedDict, total=False):
+        port: int
+        token: str
+
+    class ServerInfo(TypedDict, total=False):
+        pid: int
+        url: str
+        bind: str
+        port: int
+        docs: bool
+
+    # An added line: the commit that adds it, the line, and its path there.
+    Owner = tuple[Commit, Line, str]
+else:
+    def override(method):
+        return method
+
+ASSETS = Path(__file__).resolve().with_name("commits")
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,\d+)? @@")
+MAX_BODY = 8 * 1024 * 1024
+
+
+class Args(argparse.Namespace):
+    """The command line, typed. Each command sets only its own options.
+
+    argparse sets a default only when the namespace lacks the attribute,
+    so these defaults match the ones given to argparse.
+    """
+
+    func: Callable[[Args], None] | None = None
+    command: str = ""
+    targets: list[str] | None = None
+    first: bool = False
+    commits: str = ""
+    bind: str | None = None
+    port: int = 0
+    fixed: bool = False
+    resolve: bool = False
+    id: str = ""
+    text: str = ""
+    file: str = ""
+    reviewed: int = 0
+    reviewed_commits: list[str] | None = None
+    stopped: bool = False
+    stage: str = ""
+    set: str | None = None
+    cmd: str | None = None
+    force: bool = False
+    docs: list[list[str]] | None = None
+    html: bool = False
+    page: str | None = None
+
+
+def git(*args: str) -> str:
+    # quotePath: keep a non-ASCII file name as it is in the diff headers.
+    result = subprocess.run(["git", "-c", "core.quotePath=false", *args],
+                            check=False, capture_output=True, text=True,
+                            errors="replace")
+    if result.returncode:
+        sys.exit(f"git {' '.join(args)}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def data_dir(args: Args) -> Path:
+    name = "review-html" if args.html else "review-commits"
+    path = Path(git("rev-parse", "--absolute-git-dir").strip()) / name
+    path.mkdir(exist_ok=True)
+    return path
+
+
+def write_json(path: Path, value: object) -> None:
+    out = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    tmp = Path(out.name)
+    try:
+        with out:
+            json.dump(value, out, indent=1)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def read_json(path: Path, default: object = None) -> object:
+    try:
+        value = cast(object, json.loads(path.read_text()))
+    except (OSError, ValueError):
+        return default
+    return value
+
+
+def alive(pid: object) -> bool:
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def groups(match: re.Match[str]) -> list[str]:
+    """The groups of a match, an unmatched group as an empty string."""
+    return [str(group or "") for group in cast("tuple[object, ...]",
+                                                match.groups())]
+
+
+# --- Commits ----------------------------------------------------------------
+
+def parse_diff(text: str) -> list[FileEntry]:
+    files: list[FileEntry] = []
+    cur: FileEntry | None = None
+    hunk: Hunk | None = None
+    old = new = 0
+    for line in text.split("\n"):
+        if line.startswith("diff --git "):
+            # Git still quotes a name that has a quote or a control character.
+            m = (re.match(r"diff --git a/(.*) b/(.*)$", line)
+                 or re.match(r'diff --git "?a/(.*?)"? "?b/(.*?)"?$', line))
+            names = groups(m) if m else [line[11:], line[11:]]
+            cur = {"path": names[1], "old": names[0], "status": "modified",
+                   "kind": kind_of(names[1]), "add": 0, "del": 0, "hunks": []}
+            files.append(cur)
+            hunk = None
+            continue
+        if cur is None:
+            continue
+        if hunk is None or line[:1] not in ("+", "-", " ", "\\"):
+            if line.startswith("new file"):
+                cur["status"] = "added"
+            elif line.startswith("deleted file"):
+                cur["status"] = "deleted"
+            elif line.startswith("rename from"):
+                cur["status"] = "renamed"
+            elif line.startswith("Binary files"):
+                cur["status"] = "binary"
+            m = HUNK.match(line)
+            if m:
+                numbers = groups(m)
+                old, new = int(numbers[0]), int(numbers[2])
+                # os, ol: first line and length of the hunk in the old file.
+                hunk = {"header": line, "lines": [], "os": old,
+                        "ol": int(numbers[1] or 1)}
+                cur["hunks"].append(hunk)
+            continue
+        kind, body = line[:1], line[1:]
+        if kind == "+":
+            hunk["lines"].append({"t": "+", "n": new, "s": body})
+            new += 1
+            cur["add"] += 1
+        elif kind == "-":
+            hunk["lines"].append({"t": "-", "o": old, "s": body})
+            old += 1
+            cur["del"] += 1
+        elif kind == " ":
+            hunk["lines"].append({"t": " ", "o": old, "n": new, "s": body})
+            old += 1
+            new += 1
+    mark_moved(files)
+    return files
+
+
+def kind_of(path: str) -> str:
+    """code, tests or doc: what a file is, from its path."""
+    parts = path.lower().split("/")
+    name = parts[-1]
+    if (any(part in ("test", "tests", "testing", "e2e") for part in parts[:-1])
+            or re.search(r"(^|[._-])tests?([._-]|$)", name)):
+        return "tests"
+    if (parts[0] in ("doc", "docs") or name.endswith((".md", ".rst"))
+            or (name.endswith(".txt") and name != "cmakelists.txt")):
+        return "doc"
+    return "code"
+
+
+def ownership(commits: list[Commit]) -> dict[str, list[Owner | None]] | None:
+    """Follow each added line through the later commits of the range.
+
+    Replay the diffs in order. Each file is a list with one entry per line:
+    (commit, line, path) for a line that a commit of the range added, None
+    for a line of the base. A line that a later commit removes gets `x`,
+    the short SHA of that commit, and `xm` when that commit only moves it.
+    Each commit gets `kept`: [added lines still there at the end, added].
+    Return the files at the end of the range, None with a merge commit.
+    """
+    if any(c.get("merge") for c in commits):
+        return None
+    files: dict[str, list[Owner | None]] = {}
+    for commit in commits:
+        for entry in commit["files"]:
+            old = files.pop(entry["old"], [])
+            new: list[Owner | None] = []
+            pos = 0         # pos: lines of `old` already handled
+            for hunk in entry["hunks"]:
+                start, length = hunk.get("os", 0), hunk.get("ol", 0)
+                upto = start - 1 if length else start
+                gap = old[pos:upto]
+                new += gap + [None] * (upto - pos - len(gap))
+                pos = max(pos, upto)
+                for line in hunk["lines"]:
+                    if line["t"] == "+":
+                        new.append((commit, line, entry["path"]))
+                        continue
+                    origin = old[pos] if pos < len(old) else None
+                    pos += 1
+                    if line["t"] == " ":
+                        new.append(origin)
+                    elif origin:
+                        origin[1]["x"] = commit["short"]
+                        if line.get("m"):
+                            origin[1]["xm"] = 1
+            files[entry["path"]] = new + old[pos:]
+    for commit in commits:
+        added = kept = 0
+        for entry in commit["files"]:
+            gone = 0
+            for hunk in entry["hunks"]:
+                for line in hunk["lines"]:
+                    if line["t"] != "+":
+                        continue
+                    added += 1
+                    if line.get("x") and not line.get("xm"):
+                        gone += 1
+            kept -= gone
+            if gone:
+                entry["gone"] = gone
+        commit["kept"] = [added + kept, added]
+    return files
+
+
+def final_view(base: str, head: str,
+               owners: dict[str, list[Owner | None]]) -> list[FileEntry]:
+    """The diff of the whole range. Each added line gets `by`: the commit
+    that owns it, and the path and the line it has in that commit."""
+    files = parse_diff(git(*DIFF, base, head))
+    for entry in files:
+        own = owners.get(entry["path"], [])
+        for hunk in entry["hunks"]:
+            for line in hunk["lines"]:
+                number = line.get("n", 0)
+                origin = (own[number - 1]
+                          if line["t"] == "+" and number <= len(own)
+                          else None)
+                if origin:
+                    line["by"] = [origin[0]["short"], origin[2],
+                                  origin[1].get("n", 0)]
+    return files
+
+
+# --- Coverage ---------------------------------------------------------------
+
+@dataclass
+class Func:
+    """A function of an lcov tracefile: its first and last lines, its hits."""
+
+    first: int | None
+    last: int | None
+    hits: int
+
+
+@dataclass
+class LcovFile:
+    """The hits of each line and the functions of one file."""
+
+    lines: dict[int, int] = field(default_factory=dict)
+    funcs: dict[str, Func] = field(default_factory=dict)
+
+
+def read_lcov(path: Path, root: str) -> dict[str, LcovFile]:
+    """An lcov tracefile as {file: LcovFile}, for the files under root."""
+    out: dict[str, LcovFile] = {}
+    cur: LcovFile | None = None
+    numbered: dict[str, tuple[int | None, int | None]] = {}
+    with open(path, errors="replace") as trace:
+        for raw in trace:
+            tag, _, rest = raw.rstrip("\n").partition(":")
+            if tag == "SF":
+                real = os.path.realpath(rest)
+                cur = None
+                numbered = {}
+                if real.startswith(root + os.sep):
+                    cur = out.setdefault(real[len(root) + 1:], LcovFile())
+            elif cur is None:
+                continue
+            elif tag == "DA":
+                number, hits = rest.split(",")[:2]
+                cur.lines[int(number)] = (cur.lines.get(int(number), 0)
+                                          + int(hits))
+            elif tag == "FN":
+                parts = rest.split(",")
+                if len(parts) > 2 and parts[1].isdigit():
+                    first, last = int(parts[0]), int(parts[1])
+                    name = ",".join(parts[2:])
+                else:
+                    first, last, name = int(parts[0]), None, ",".join(parts[1:])
+                func = cur.funcs.get(name)
+                if func is None:
+                    cur.funcs[name] = Func(first, last, 0)
+                else:
+                    func.first, func.last = first, last
+            elif tag == "FNDA":
+                hits, name = rest.split(",", 1)
+                cur.funcs.setdefault(name, Func(None, None, 0)).hits += int(hits)
+            elif tag == "FNL":      # lcov 2.2+: FNL:<index>,<first>[,<last>]
+                parts = rest.split(",")
+                numbered[parts[0]] = (int(parts[1]),
+                                      int(parts[2]) if len(parts) > 2 else None)
+            elif tag == "FNA":      # FNA:<index>,<hits>,<name>
+                index, hits, name = rest.split(",", 2)
+                first, last = numbered.get(index, (None, None))
+                cur.funcs.setdefault(name, Func(first, last, 0)).hits += int(hits)
+    for entry in out.values():
+        # A function without a last line ends before the next function.
+        starts = sorted(f.first for f in entry.funcs.values() if f.first)
+        last_line = max(entry.lines, default=0)
+        for func in entry.funcs.values():
+            first = func.first
+            if first and func.last is None:
+                after = bisect_right(starts, first)
+                func.last = starts[after] - 1 if after < len(starts) else last_line
+    return out
+
+
+C_LIKE = (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp")
+
+
+def statement_hits(number: int, text: list[str],
+                   counts: dict[int, int]) -> int | None:
+    """Hits of the statement that holds line `number`, None if unknown.
+
+    gcov counts a statement on its first line only. A line that continues
+    a statement gets the count of the line where the statement starts: the
+    closest counted line above, with no end of statement in between.
+    """
+    if number in counts:
+        return counts[number]
+    if not 0 < number <= len(text):
+        return None
+    own = text[number - 1].strip()
+    if not own or own.startswith(("//", "/*", "*", "#")):
+        return None
+    for above in range(number - 1, max(number - 40, 0), -1):
+        line = text[above - 1].split("//")[0].strip()
+        if not line or line.startswith("#") or line[-1] in ";{}:":
+            return None
+        if above in counts:
+            return counts[above]
+    return None
+
+
+def commit_coverage(commit: Commit, cov: dict[str, LcovFile]) -> Coverage:
+    """Coverage of what one commit changes: its added lines, and the
+    functions that have at least one of them. `blind` counts the added
+    lines of the code files that the coverage data does not have."""
+    lines = [0, 0]
+    funcs = [0, 0]
+    files: dict[str, HitMiss] = {}
+    missed: list[str] = []
+    blind: Blind = {"lines": 0, "files": []}
+    # A file without data counts as not measured only when the data has
+    # files of the same type. A header is left out: a header with code
+    # that runs is in the data.
+    measured = {os.path.splitext(path)[1] for path in cov} - {
+        ".h", ".hh", ".hpp"}
+    for entry in commit["files"]:
+        # A commits file of an older version of this script has no kind.
+        if (entry.get("kind") or kind_of(entry["path"])) != "code":
+            continue        # the coverage of test code says nothing
+        data = cov.get(entry["path"])
+        added = {line.get("n", 0): line["s"] for hunk in entry["hunks"]
+                 for line in hunk["lines"] if line["t"] == "+"}
+        if not data:
+            count = sum(1 for text in added.values() if text.strip())
+            if count and os.path.splitext(entry["path"])[1] in measured:
+                blind["lines"] += count
+                blind["files"].append(entry["path"])
+            continue
+        text: list[str] = []
+        if (entry["path"].endswith(C_LIKE)
+                and any(n not in data.lines for n in added)):
+            shown = subprocess.run(
+                ["git", "show", f"{commit['sha']}:{entry['path']}"],
+                check=False, capture_output=True, text=True, errors="replace")
+            text = shown.stdout.split("\n")
+        known = {n: statement_hits(n, text, data.lines) for n in added}
+        hit = sorted(n for n in added if (known[n] or 0) > 0)
+        miss = sorted(n for n in added if known[n] == 0)
+        if hit or miss:
+            files[entry["path"]] = {"hit": hit, "miss": miss}
+        lines[0] += len(hit)
+        lines[1] += len(hit) + len(miss)
+        added_lines = sorted(added)
+        for name in sorted(data.funcs):
+            func = data.funcs[name]
+            first, last = func.first, func.last
+            if not first:
+                continue
+            i = bisect_left(added_lines, first)
+            if i < len(added_lines) and added_lines[i] <= (last or first):
+                funcs[1] += 1
+                if func.hits > 0:
+                    funcs[0] += 1
+                else:
+                    missed.append(f"{entry['path']}:{first} {name}")
+    return {"lines": lines, "funcs": funcs, "files": files, "missed": missed,
+            "blind": blind}
+
+
+def mark_moved(files: list[FileEntry]) -> None:
+    """Mark the lines that a diff moves without a change.
+
+    A moved block is a run of removed lines that is also a run of added
+    lines, indentation aside, with at least 20 letters or digits (the rule
+    of `git diff --color-moved`). A line that was edited during the move is
+    not part of a block, so the page shows it as a normal change.
+    Each marked line gets `m` (1: same text, 2: indentation changed) and
+    `mv` (the other place of the line).
+    """
+    def key(line: Line) -> str:
+        return line["s"].strip()
+
+    # removed: (line, path), or None between two runs of removed lines.
+    removed: list[tuple[Line, str] | None] = []
+    runs: list[list[tuple[Line, str]]] = []
+    for entry in files:
+        for hunk in entry["hunks"]:
+            last = None
+            for line in hunk["lines"]:
+                kind = line["t"]
+                if kind == "-":
+                    if last != "-":
+                        removed.append(None)
+                    removed.append((line, entry["path"]))
+                elif kind == "+":
+                    if last != "+":
+                        runs.append([])
+                    runs[-1].append((line, entry["path"]))
+                last = kind
+    where: dict[str, list[int]] = {}
+    for pos, item in enumerate(removed):
+        if item and key(item[0]):
+            where.setdefault(key(item[0]), []).append(pos)
+    used: set[int] = set()
+    counts: dict[str, int] = {}
+    for run in runs:
+        i = 0
+        while i < len(run):
+            best, start = 0, None
+            for pos in where.get(key(run[i][0]), [])[:50]:
+                k = 0
+                while (i + k < len(run) and pos + k < len(removed)
+                       and pos + k not in used):
+                    item = removed[pos + k]
+                    if item is None or key(item[0]) != key(run[i + k][0]):
+                        break
+                    k += 1
+                if k > best:
+                    best, start = k, pos
+            weight = sum(ch.isalnum() for item in run[i:i + best]
+                         for ch in item[0]["s"])
+            if not best or weight < 20 or start is None:
+                i += 1
+                continue
+            for k in range(best):
+                new, new_path = run[i + k]
+                pair = removed[start + k]
+                if pair is None:    # a matched block never holds a separator
+                    continue
+                old, old_path = pair
+                used.add(start + k)
+                new["m"] = old["m"] = 1 if new["s"] == old["s"] else 2
+                new["mv"] = f"{old_path} line {old.get('o')}"
+                old["mv"] = f"{new_path} line {new.get('n')}"
+                counts[new_path] = counts.get(new_path, 0) + 1
+                counts[old_path] = counts.get(old_path, 0) + 1
+            i += best
+    for entry in files:
+        moved = counts.get(entry["path"])
+        if moved:
+            entry["mv"] = moved
+
+
+DIFF = ("diff", "--no-color", "--no-ext-diff", "-M", "-U3")
+
+
+def message_of(sha: str) -> list[str]:
+    return git("log", "-1", "--format=%B", sha).rstrip("\n").split("\n")
+
+
+def message_diff(old: list[str], new: list[str]) -> FileEntry | None:
+    """The old and new messages as one pseudo-file hunk, None if equal."""
+    if old == new:
+        return None
+    lines: list[Line] = []
+    added = removed = 0
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                lines.append({"t": " ", "o": i1 + k + 1, "n": j1 + k + 1,
+                              "s": old[i1 + k]})
+            continue
+        for k in range(i1, i2):
+            lines.append({"t": "-", "o": k + 1, "s": old[k]})
+            removed += 1
+        for k in range(j1, j2):
+            lines.append({"t": "+", "n": k + 1, "s": new[k]})
+            added += 1
+    return {"path": "Commit message", "old": "Commit message",
+            "status": "modified", "add": added, "del": removed,
+            "hunks": [{"header": "@@ commit message @@", "lines": lines}]}
+
+
+def interdiff(old: str, new: str) -> list[FileEntry]:
+    """What changed in one commit between two rounds.
+
+    Apply the old change on the new parent, then compare with the new commit:
+    the changes made to the earlier commits of the series stay out.
+    The comparison is done file by file, so one file that can't be compared
+    exactly does not add noise to the others.
+    """
+    # Raw diff entries already contain the parent and commit object IDs.
+    # Look up the two sets of changes in bulk instead of querying each path.
+    if TYPE_CHECKING:
+        Change = tuple[str | None, str | None, tuple[str, str] | None]
+
+    def touched(commit: str) -> dict[str, Change]:
+        entries = git("diff-tree", "-r", "--raw", "--no-renames",
+                      "--no-abbrev", "--no-commit-id", "-z", commit).split("\0")
+        changes: dict[str, Change] = {}
+        for fields, path in zip(entries[::2], entries[1::2]):
+            before, after, parent, blob, _ = fields[1:].split()
+            changes[path] = (parent if before != "000000" else None,
+                             blob if after != "000000" else None,
+                             (before, after) if before != after else None)
+        return changes
+
+    empty = ""
+
+    def diff(path: str, before: str | None, after: str | None,
+             note: str) -> FileEntry | None:
+        nonlocal empty
+        if before == after:
+            return None
+        if not empty and (before is None or after is None):
+            empty = git("hash-object", "-w", "-t", "blob", "/dev/null").strip()
+        parsed = parse_diff(git(*DIFF, before or empty, after or empty))
+        if not parsed:
+            return None
+        entry = parsed[0]
+        status = ("added" if before is None else
+                  "deleted" if after is None else entry["status"])
+        entry["path"] = path
+        entry["old"] = path
+        entry["note"] = note
+        entry["status"] = status
+        return entry
+
+    was, now = touched(old), touched(new)
+    files: list[FileEntry] = []
+    for path in sorted(was.keys() | now.keys()):
+        old_parent, before, old_mode = was.get(path, (None, None, None))
+        new_parent, after, new_mode = now.get(path, (None, None, None))
+        note = ""
+        if path not in now:
+            after = old_parent
+            note = ("This commit no longer changes this file: "
+                    "its previous change is shown reverted.")
+        elif path not in was:
+            before = new_parent
+            note = "This commit did not change this file before."
+        elif old_parent != new_parent:
+            # Apply the old change of this file on its new parent.
+            merged = None
+            if old_parent and before and new_parent:
+                probe = subprocess.run(["git", "merge-file", "--object-id",
+                                        new_parent, old_parent, before],
+                                       check=False, capture_output=True,
+                                       text=True)
+                if probe.returncode == 0:
+                    merged = probe.stdout.strip()
+            if merged:
+                before = merged
+            else:
+                note = ("The previous change does not apply on the new parent: "
+                        "this diff also contains changes made by the earlier commits.")
+        entry = diff(path, before, after, note)
+        if old_mode != new_mode and (not entry or (path in was and path in now)):
+            previous_modes = " → ".join(old_mode) if old_mode else "none"
+            current_modes = " → ".join(new_mode) if new_mode else "none"
+            if not entry:
+                status = ("added" if after and not before else
+                          "deleted" if before and not after else "modified")
+                entry = {"path": path, "old": path, "status": status,
+                         "add": 0, "del": 0, "hunks": []}
+            mode_note = f"Mode change in the commit: {previous_modes}, now {current_modes}."
+            entry["note"] = " ".join(filter(None, (entry.get("note"), mode_note)))
+        if entry:
+            files.append(entry)
+    return files
+
+
+def compare(prev: Round, cur: Round, data: Data,
+            marks: dict[str, bool]) -> None:
+    """Add to data what changed since the previous round.
+
+    marks holds the short SHAs that the reviewer marked as reviewed in the
+    previous round. A mark follows a commit that did not change. A commit
+    that changed has to be reviewed again.
+    """
+    old_range = None if "selection" in prev else f"{prev['base']}..{prev['head']}"
+    new_range = None if "selection" in cur else f"{cur['base']}..{cur['head']}"
+    old_shas = (git("rev-list", "--reverse", "--topo-order", old_range).split()
+                if old_range else prev["selection"])
+    new_shas = [c["sha"] for c in data["commits"]]
+
+    def full(abbrev: str, shas: list[str]) -> str | None:
+        return next((s for s in shas if s.startswith(abbrev)), None)
+
+    old_set = set(old_shas)
+    pairs = {sha: sha for sha in new_shas if sha in old_set}
+    if old_range and new_range:
+        out = subprocess.run(["git", "range-diff", "--no-color", "-s",
+                              "--creation-factor=90", old_range, new_range],
+                             check=False, capture_output=True, text=True,
+                             errors="replace")
+        for line in out.stdout.splitlines():
+            match = re.match(r"\s*\d+:\s+(\S+)\s+[=!]\s+\d+:\s+(\S+)", line)
+            if not match:
+                continue
+            left, right = groups(match)
+            new_sha, old_sha = full(right, new_shas), full(left, old_shas)
+            if new_sha and old_sha and new_sha not in pairs and old_sha not in pairs.values():
+                pairs[new_sha] = old_sha
+
+    # Pair commits without a range-diff match by subject.
+    paired = set(pairs.values())
+    lost = [sha for sha in old_shas if sha not in paired]
+    subjects = {s: message_of(s)[0] for s in lost}
+
+    def closeness(old: str, subject: str) -> float:
+        return difflib.SequenceMatcher(None, subjects[old], subject).ratio()
+
+    for threshold in (1.0, 0.6):
+        for commit in data["commits"]:
+            if commit["sha"] in pairs or not lost:
+                continue
+            subject = commit["message"][0]
+            best = max(lost, key=lambda s: closeness(s, subject))
+            if closeness(best, subject) >= threshold:
+                pairs[commit["sha"]] = best
+                lost.remove(best)
+
+    # Each commit is compared with the last version of it that the reviewer
+    # marked as reviewed. That version can be older than the previous round:
+    # `baseline` remembers it until the commit is marked again.
+    inherited = prev.get("baseline") or {}
+    baseline: dict[str, Ref] = {}
+    carried: dict[str, bool] = {}
+    for commit in data["commits"]:
+        old = pairs.get(commit["sha"])
+        round_message = (
+            message_diff(message_of(old), commit["message"])
+            if old and old != commit["sha"] else None
+        )
+        if round_message:
+            commit["round_message_diff"] = round_message
+        if not old or (commit.get("merge") and old != commit["sha"]):
+            # A merge commit that changed has no exact comparison: it is
+            # reviewed again in full.
+            commit["prev"] = {"status": "new"}
+            continue
+        ref: Ref | None
+        if marks.get(old[:8]):
+            ref = {"sha": old, "round": prev["round"]}
+        else:
+            ref = inherited.get(old)
+        target = ref["sha"] if ref else old
+        message: FileEntry | None
+        files: list[FileEntry]
+        if target == commit["sha"]:
+            message, files = None, []
+        else:
+            message = (
+                round_message if target == old else
+                message_diff(message_of(target), commit["message"])
+            )
+            files = interdiff(target, commit["sha"])
+        recent: list[FileEntry] = []
+        if old != commit["sha"]:
+            # Per-file marks compare with the previous round, even when the
+            # commit as a whole is still compared with an older review.
+            recent = files if target == old else interdiff(old, commit["sha"])
+            commit["round_files_changed"] = [f["path"] for f in recent]
+        changed = bool(message or files)
+        commit["prev"] = {"status": "changed" if changed else "same",
+                          "short": target[:8], "message_diff": message,
+                          "interdiff": files, "was_reviewed": bool(ref),
+                          "since_round": ref["round"] if ref else prev["round"]}
+        if ref and not (changed or round_message or recent):
+            carried[commit["short"]] = True
+        elif ref:
+            baseline[commit["sha"]] = ref
+    data["carried"] = carried
+    data["lineage"] = {old[:8]: new[:8] for new, old in pairs.items()}
+    data["baseline"] = baseline
+    data["removed"] = [{"short": s[:8], "subject": subjects[s]} for s in lost]
+    if old_range and new_range:
+        data["overall"] = parse_diff(git(*DIFF, prev["head"], cur["head"]))
+    data["meta"]["prev_round"] = prev["round"]
+
+
+def carry_viewed(old: State, data: Data) -> dict[str, bool]:
+    """Keep marks for the unchanged parts of each paired commit."""
+    marks = old.get("viewed") or {}
+    reviewed = old.get("reviewed") or {}
+    predecessors = {new: prev for prev, new in (data.get("lineage") or {}).items()}
+    carried: dict[str, bool] = {}
+    for commit in data["commits"]:
+        short = commit["short"]
+        prev = predecessors.get(short, short)
+        if prev != short and "round_files_changed" not in commit:
+            continue
+        changed = set(commit.get("round_files_changed", []))
+        if commit.get("round_message_diff"):
+            changed.add("")
+        for path in ["", *(f["path"] for f in commit["files"])]:
+            key = f"{prev}|{path}"
+            if path not in changed and (key in marks or reviewed.get(prev)):
+                carried[f"{short}|{path}"] = marks.get(key, True)
+    return carried
+
+
+# --- Comment threads --------------------------------------------------------
+#
+# A comment is a thread: the reviewer's text, then the replies of the agent
+# and of the reviewer. A thread follows its commit and its line from one
+# round to the next.
+
+def last_author(thread: Thread) -> str:
+    replies = thread.get("replies") or []
+    if replies:
+        return replies[-1].get("author", "user")
+    return thread.get("author", "user")     # "agent": a note of the agent
+
+
+def for_agent(thread: Thread) -> bool:
+    """The thread waits for the agent: open, and the reviewer spoke last."""
+    return thread.get("status", "open") == "open" and last_author(thread) == "user"
+
+
+def locate(thread: Thread, commit: Commit) -> tuple[str, Thread] | None:
+    """Where the line of a thread is in this version of its commit.
+
+    Return the new anchor and the fields that changed, or None when the line
+    is no longer in the commit.
+    """
+    short = commit["short"]
+    kind = thread.get("kind")
+    text = thread.get("lineText")
+    since = thread.get("view") == "since"
+    if kind == "commit":
+        return f"{short}|c", {}
+    if kind == "docs":
+        return f"{short}|docs", {}
+    if kind == "message" or thread.get("file") == "Commit message":
+        if thread.get("lineType") == "-":
+            return None
+        want = thread.get("msgLine") or thread.get("line") or 1
+        found = [i for i, line in enumerate(commit["message"], 1)
+                 if line == text]
+        if not found:
+            return None
+        closest = min(found, key=lambda i: abs(i - want))
+        return (f"{short}|m|{closest - 1}",
+                {"kind": "message", "msgLine": closest})
+    if kind != "diff" or (since and thread.get("side") == "old"):
+        return None
+    hits: list[tuple[int, Line]] = []
+    for entry in commit["files"]:
+        if entry["path"] != thread.get("file"):
+            continue
+        for hunk in entry["hunks"]:
+            for line in hunk["lines"]:
+                side = "old" if line["t"] == "-" else "new"
+                if line["s"] == text and side == thread.get("side"):
+                    hits.append((line.get("o" if side == "old" else "n", 0),
+                                 line))
+    if not hits:
+        return None
+    number, line = min(hits, key=lambda h: abs(h[0] - (thread.get("line") or 0)))
+    return (f"{short}|d|{thread.get('file')}|{thread.get('side')}|{number}",
+            {"line": number, "lineType": line["t"]})
+
+
+def carry(threads: list[Thread], data: Data, previous: int) -> list[Thread]:
+    """The threads of the previous round, attached to the current commits."""
+    lineage = data.get("lineage") or {}
+    commits = {c["short"]: c for c in data["commits"]}
+    out: list[Thread] = []
+    for original in threads:
+        thread = original.copy()
+        _ = thread.setdefault("round", previous)
+        _ = thread.setdefault("status", "open")
+        _ = thread.setdefault("replies", [])
+        span = thread.get("range")
+        if span:
+            thread["range"] = {**span, "first": None}
+        old = thread.get("commit")
+        commit = commits.get(lineage.get(old, old)) if old is not None else None
+        place = locate(thread, commit) if commit else None
+        if commit:
+            thread["commit"] = commit["short"]
+            thread["sha"] = commit["sha"]
+            thread["subject"] = commit["message"][0]
+        elif old not in ("overall", "final"):
+            thread["gone"] = f"{old} {thread.get('subject', '')}".strip()
+            thread["commit"] = "overall"
+        if place:
+            thread.update(place[1])
+            thread["anchor"] = place[0]
+            thread["view"] = "full"
+            _ = thread.pop("since", None)
+            _ = thread.pop("outdated", None)
+        else:
+            # The page lists a thread without a line with the comments on
+            # the whole commit, and quotes the line it was written on.
+            thread["anchor"] = f"{thread.get('commit')}|x|{thread.get('id')}"
+            thread["outdated"] = True
+        out.append(thread)
+    return out
+
+
+def dump_commits(version: Round, label: str | None = None) -> Data:
+    selection = version.get("selection")
+    if selection:
+        revisions = ["--no-walk=unsorted", *selection]
+        label = ", ".join(sha[:8] for sha in selection)
+    else:
+        base, head = version["base"], version["head"]
+        revisions = ["--reverse", "--topo-order", f"{base}..{head}"]
+        label = label or f"{base[:8]}..{head[:8]}"
+    rows = [line.split() for line in git("rev-list", "--parents", *revisions).splitlines()]
+    if not rows:
+        sys.exit(f"no commit in {label}")
+    commits: list[Commit] = []
+    for sha, *parents in rows:
+        message = message_of(sha)
+        # A merge commit shows what it changes compared with an automatic
+        # merge of its parents: the conflict resolutions.
+        diff = git("show", "--format=", *DIFF[1:],
+                   *(["--remerge-diff"] if len(parents) > 1 else []), sha)
+        commit: Commit = {"sha": sha, "short": sha[:8], "message": message,
+                          "files": parse_diff(diff)}
+        if len(parents) > 1:
+            commit["merge"] = [p[:8] for p in parents]
+        commits.append(commit)
+    meta: Meta = {"range": label, "branch": version["branch"],
+                  "repo": Path(git("rev-parse", "--show-toplevel").strip()).name}
+    data: Data = {"meta": meta, "commits": commits}
+    owners = ownership(commits) if not selection else None
+    if owners is not None:
+        data["final"] = final_view(version["base"], version["head"], owners)
+        meta["head"] = version["head"]
+    return data
+
+
+def marks_of(directory: Path, number: int) -> dict[str, bool]:
+    """The review marks saved for a round, {} if they are not kept."""
+    for name in ("state.json", f"state.round-{number}.json", "state.prev.json"):
+        state = cast("State", read_json(directory / name, {}))
+        if state.get("round") == number:
+            return state.get("reviewed") or {}
+    return {}
+
+
+def versions(directory: Path) -> dict[int, Round]:
+    """The rounds of the review: each one is a version of the commits."""
+    rounds = cast("list[Round]", read_json(directory / "rounds.json", []))
+    return {r["round"]: r for r in rounds}
+
+
+def attach_docs(data: Data, previews: dict[str, DocPreview]) -> None:
+    for commit in data["commits"]:
+        preview = previews.get(commit["sha"])
+        if preview:
+            commit["docs"] = f"/docs/{preview['token']}/index.html"
+
+
+@lru_cache(maxsize=1)
+def build(directory: Path, start: int | None, end: int, _revision: int) -> Data:
+    """The commits of version `end`, compared with version `start` if set."""
+    known = versions(directory)
+    if end not in known or (start is not None and start not in known):
+        raise ValueError("unknown version")
+    cur = known[end]
+    data = dump_commits(cur)
+    data["meta"]["round"] = end
+    if "session_id" in cur:
+        data["meta"]["session_id"] = cur["session_id"]
+    if start:
+        compare(known[start], cur, data, marks_of(directory, start))
+        _ = data.pop("baseline")
+    attach_docs(data, cur.get("docs", {}))
+    return data
+
+
+# --- Server -----------------------------------------------------------------
+
+def add_notes(directory: Path, threads: list[Thread]) -> None:
+    state = cast("State", read_json(directory / "state.json", {}))
+    state["comments"] = (state.get("comments") or []) + threads
+    write_json(directory / "state.json", state)
+
+
+def valid_threads(value: object) -> bool:
+    if not isinstance(value, list):
+        return False
+    for thread in value:
+        if (not isinstance(thread, dict)
+                or not all(isinstance(thread.get(key), str) for key in ("id", "anchor", "body"))
+                or not isinstance(thread.get("createdAt", 0), int)
+                or not isinstance(thread.get("commit", ""), str)):
+            return False
+        replies = thread.get("replies", [])
+        if not isinstance(replies, list) or not all(
+            isinstance(reply, dict) and isinstance(reply.get("body"), str) for reply in replies
+        ):
+            return False
+    return True
+
+
+def same_snapshot(request: dict[str, object], state: State) -> bool:
+    return (request.get("round") == state.get("round")
+            and request.get("session_id") == state.get("session_id")
+            and request.get("revision") == state.get("revision", 0))
+
+
+def make_handler(directory: Path, token: str) -> type[BaseHTTPRequestHandler]:
+    lock = threading.Lock()     # one writer of state.json at a time
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 60
+
+        @override
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def reply(self, code: int, body: object,
+                  ctype: str = "application/json",
+                  etag: str | None = None, *, preview: bool = False) -> None:
+            raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if preview:
+                self.send_header("Content-Security-Policy", "sandbox allow-scripts")
+                self.send_header("Access-Control-Allow-Origin", "*")
+            if etag:
+                self.send_header("ETag", etag)
+            self.end_headers()
+            _ = self.wfile.write(raw)
+
+        def header(self, name: str) -> str:
+            return str(cast("object", self.headers.get(name)) or "")
+
+        def allowed(self) -> bool:
+            given = self.header("X-Review-Token")
+            if given.isascii() and hmac.compare_digest(given, token):
+                return True
+            self.reply(403, {"error": "bad token"})
+            return False
+
+        def body(self) -> dict[str, object] | None:
+            try:
+                size = int(self.header("Content-Length") or 0)
+                if size <= 0 or size > MAX_BODY:
+                    return None
+                value = cast(object, json.loads(self.rfile.read(size)))
+            except (ValueError, RecursionError):
+                return None
+            if not isinstance(value, dict):
+                return None
+            return cast("dict[str, object]", value)
+
+        def commits(self) -> None:
+            """The generated file, or two versions chosen by the reviewer:
+            /api/commits?from=<version or "base">&to=<version>."""
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            known = sorted(versions(directory))
+            try:
+                if "to" in query:
+                    start = query.get("from", ["base"])[0]
+                    revision = (directory / "commits.json").stat().st_mtime_ns
+                    data = build(directory,
+                                 None if start == "base" else int(start),
+                                 int(query["to"][0]), revision)
+                else:
+                    data = cast("Data", read_json(directory / "commits.json"))
+            except (ValueError, SystemExit) as error:
+                return self.reply(400, {"error": str(error)})
+            meta: dict[str, object] = {
+                **data["meta"], "versions": known,
+                "latest": known[-1] if known else data["meta"].get("round", 1)}
+            body: dict[str, object] = {**data, "meta": meta}
+            return self.reply(200, body)
+
+        def file(self) -> None:
+            """Lines of a file at a commit, for more context around a hunk:
+            /api/file?sha=<commit>&path=<path>."""
+            if directory.name == "review-html":
+                return self.reply(404, {"error": "this review has no Git file context"})
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            sha = query.get("sha", [""])[0]
+            path = query.get("path", [""])[0]
+            if not re.fullmatch(r"[0-9a-f]{7,64}", sha) or not path:
+                return self.reply(400, {"error": "bad request"})
+            data = cast("Data", read_json(directory / "commits.json"))
+            reviewed = {commit["sha"] for commit in data["commits"]}
+            if head := data["meta"].get("head"):
+                reviewed.add(head)
+            if sha not in reviewed:
+                for version in versions(directory).values():
+                    if "selection" in version:
+                        reviewed.update(version["selection"])
+                    else:
+                        reviewed.update(git("rev-list", f"{version['base']}..{version['head']}").split())
+            matches = [commit for commit in reviewed if commit.startswith(sha)]
+            if len(matches) != 1:
+                return self.reply(404, {"error": "commit is outside the review or is ambiguous"})
+            sha = matches[0]
+            with subprocess.Popen(["git", "show", f"{sha}:{path}"],
+                                  stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL) as git_show:
+                assert git_show.stdout is not None
+                content = git_show.stdout.read(MAX_BODY + 1)
+                if len(content) > MAX_BODY:
+                    git_show.kill()
+                    return self.reply(413, {"error": "too large or binary"})
+                if git_show.wait():
+                    return self.reply(404, {"error": "no such file"})
+            if b"\0" in content[:8000]:
+                return self.reply(413, {"error": "too large or binary"})
+            lines = content.decode(errors="replace").split("\n")
+            if lines and lines[-1] == "":
+                _ = lines.pop()
+            return self.reply(200, {"lines": lines})
+
+        def checks(self) -> None:
+            """Background review progress and per-commit check results."""
+            conf_path = directory / "check.json"
+            results_path = directory / "checks.json"
+            progress_path = directory / "review-progress.json"
+            pid = cast("Pid", read_json(directory / "check.pid.json", {}))
+            active = alive(pid.get("pid"))
+            # Coverage results can be large. Skip reading and sending them
+            # again when the files and the process status have not changed.
+            revision = [str(int(active))]
+            for path in (conf_path, results_path, progress_path):
+                try:
+                    stat = path.stat()
+                    revision.append(f"{stat.st_ino}-{stat.st_mtime_ns}")
+                except FileNotFoundError:
+                    revision.append("0")
+            etag = '"' + ":".join(revision) + '"'
+            if self.header("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.end_headers()
+                return
+
+            conf = cast("CheckConf", read_json(conf_path, {}))
+            cmd = conf.get("cmd", "")
+            results = cast("dict[str, CheckResult]",
+                           read_json(results_path, {}))
+            saved = read_json(progress_path)
+            progress = (cast("dict[str, object]", saved) if isinstance(saved, dict)
+                        else {"reviewed": saved})
+            return self.reply(200, {
+                "cmd": cmd, "active": active,
+                "results": {sha: r for sha, r in results.items()
+                            if r.get("cmd") == cmd},
+                "agent_reviewed": progress.get("reviewed"),
+                "agent_stopped": progress.get("stopped", False),
+                "agent_requested": progress.get("requested", False),
+                "agent_commits": progress.get("commits", []),
+                "agent_total": progress.get("total")}, etag=etag)
+
+        def doc_file(self, path: str) -> None:
+            token, _, relative = path.removeprefix("/docs/").partition("/")
+            document = cast("DocPreview | None", read_json(directory / "document.json"))
+            standalone = document is not None and document["token"] == token
+            preview = document if standalone else next(
+                (p for r in versions(directory).values() for p in r.get("docs", {}).values()
+                 if p["token"] == token), None)
+            if preview is None:
+                return self.reply(404, {"error": "documentation preview not found"})
+            root = Path(preview["root"])
+            try:
+                file = (root / urllib.parse.unquote(relative)).resolve()
+                if file.is_dir():
+                    file = (file / "index.html").resolve()
+                if not file.is_relative_to(root) or not file.is_file():
+                    return self.reply(404, {"error": "documentation file not found"})
+                if preview.get("single") and file != root / preview["entry"]:
+                    return self.reply(404, {"error": "documentation file not found"})
+                with file.open("rb") as source:
+                    content = source.read(MAX_BODY + 1)
+            except (OSError, ValueError, RuntimeError):
+                return self.reply(404, {"error": "documentation file not found"})
+            if len(content) > MAX_BODY:
+                return self.reply(413, {"error": "documentation file too large"})
+            kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+            if standalone and kind == "text/html":
+                content += b'\n<script src="/review-selection.js"></script>'
+            return self.reply(200, content, kind, preview=True)
+
+        def do_GET(self) -> None:
+            path = self.path.split("?", 1)[0]
+            if path in ("/", "/index.html"):
+                page = (ASSETS / "index.html").read_bytes()
+                self.reply(200, page, "text/html; charset=utf-8")
+            elif path == "/highlight.min.js":
+                self.reply(200, (ASSETS / "highlight.min.js").read_bytes(),
+                           "text/javascript; charset=utf-8")
+            elif path == "/review-selection.js":
+                self.reply(200, (ASSETS / "review-selection.js").read_bytes(),
+                           "text/javascript; charset=utf-8")
+            elif path.startswith("/docs/"):
+                self.doc_file(path)
+            elif path == "/api/commits":
+                if self.allowed():
+                    self.commits()
+            elif path == "/api/checks":
+                if self.allowed():
+                    self.checks()
+            elif path == "/api/file":
+                if self.allowed():
+                    self.file()
+            elif path == "/api/state":
+                if self.allowed():
+                    with lock:
+                        state = cast("State", read_json(directory / "state.json", {}))
+                        result = cast("Result | None", read_json(directory / "result.json"))
+                    self.reply(200, {"revision": 0, **state,
+                                     "action": result["action"] if result else None,
+                                     "agent_status": result.get("agent_status") if result else None})
+            else:
+                self.reply(404, {"error": "not found"})
+
+        def do_PUT(self) -> None:
+            if self.path != "/api/state":
+                return self.reply(404, {"error": "not found"})
+            if not self.allowed():
+                return None
+            value = self.body()
+            comments = value.get("comments") if value is not None else None
+            if value is None or not valid_threads(comments) or any(
+                not isinstance(value.get(key, {}), dict) for key in ("reviewed", "viewed")
+            ):
+                return self.reply(400, {"error": "bad state"})
+            threads = cast("list[Thread]", comments)
+            with lock:
+                if (directory / "result.json").exists():
+                    return self.reply(409, {"error": "round already submitted"})
+                old = cast("State", read_json(directory / "state.json", {}))
+                if not same_snapshot(value, old):
+                    return self.reply(409, {"error": "review state changed"})
+                # A note that the agent added after the page loaded is not
+                # in the list of the page yet: keep it, unless the reviewer
+                # deleted it.
+                given = {t.get("id") for t in threads}
+                listed = value.get("deleted")
+                deleted = ([i for i in cast("list[object]", listed)
+                            if isinstance(i, str)]
+                           if isinstance(listed, list) else [])
+                late = [t for t in old.get("comments") or []
+                        if t.get("author") == "agent"
+                        and t.get("id") not in given
+                        and t.get("id") not in deleted]
+                state: State = {
+                    "round": old.get("round"),
+                    "revision": old.get("revision", 0) + 1,
+                    "comments": threads + late,
+                    "reviewed": cast("dict[str, bool]",
+                                     value.get("reviewed") or {}),
+                    "viewed": cast("dict[str, bool]",
+                                   value.get("viewed") or {}),
+                    "deleted": deleted}
+                if "document" in old:
+                    state["document"] = old["document"]
+                if "session_id" in old:
+                    state["session_id"] = old["session_id"]
+                write_json(directory / "state.json", state)
+            return self.reply(200, {"ok": True, "revision": state["revision"]})
+
+        def do_POST(self) -> None:
+            if self.path == "/api/agent-review":
+                if not self.allowed():
+                    return None
+                if directory.name == "review-html":
+                    return self.reply(400, {"error": "this action requires a commit review"})
+                with lock:
+                    state = cast("State", read_json(directory / "state.json", {}))
+                    path = directory / "review-progress.json"
+                    if (state.get("round") != 1
+                            or (directory / "result.json").exists()
+                            or path.exists()):
+                        return self.reply(409, {"error": "agent review unavailable"})
+                    write_json(path, {"requested": True})
+                return self.reply(200, {"ok": True})
+            if self.path == "/api/check":
+                # The reviewer asks for the checks: run the stored command.
+                if not self.allowed():
+                    return None
+                if directory.name == "review-html":
+                    return self.reply(400, {"error": "this action requires a commit review"})
+                conf = cast("CheckConf", read_json(directory / "check.json", {}))
+                if not conf.get("cmd"):
+                    return self.reply(400, {"error": "no check command"})
+                with open(directory / "check.log", "w") as log:
+                    _ = subprocess.Popen([sys.executable, __file__, "check"],
+                                         stdin=subprocess.DEVNULL, stdout=log,
+                                         stderr=log, start_new_session=True)
+                return self.reply(200, {"ok": True})
+            if self.path == "/api/note":
+                if not self.allowed():
+                    return None
+                value = self.body() or {}
+                threads = value.get("threads")
+                if not valid_threads(threads):
+                    return self.reply(400, {"error": "bad note"})
+                with lock:
+                    if (directory / "result.json").exists():
+                        return self.reply(409, {"error": "round already submitted"})
+                    add_notes(directory, cast("list[Thread]", threads))
+                return self.reply(200, {"ok": True})
+            if self.path != "/api/done":
+                return self.reply(404, {"error": "not found"})
+            if not self.allowed():
+                return None
+            value = self.body() or {}
+            action = value.get("action")
+            if action not in ("fix", "pr") or (action == "pr" and directory.name == "review-html"):
+                return self.reply(400, {"error": "bad action"})
+            with lock:
+                path = directory / "result.json"
+                result = cast("Result | None", read_json(path))
+                state = cast("State", read_json(directory / "state.json", {}))
+                if not same_snapshot(value, state):
+                    return self.reply(409, {"error": "review state changed"})
+                if result and result["action"] != action:
+                    return self.reply(409, {"error": "round already submitted"})
+                if not result:
+                    write_json(path, {"action": action,
+                                      "comments": state.get("comments", []),
+                                      "reviewed": state.get("reviewed", {})})
+            return self.reply(200, {"ok": True})
+
+    return Handler
+
+
+def url_host(bind: str) -> str:
+    if bind not in ("0.0.0.0", "::", ""):
+        return bind
+    # Address of the default route. A UDP connect sends no packet.
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("192.0.2.1", 9))
+        address = cast("tuple[str, int]", probe.getsockname())
+        return address[0]
+    except OSError:
+        return socket.gethostname()
+    finally:
+        probe.close()
+
+
+def serve(directory: Path, bind: str, port: int) -> None:
+    # Keep the port and the token from one round to the next, so the URL the
+    # reviewer already has open stays valid.
+    kept = cast("Endpoint", read_json(directory / "endpoint.json", {}))
+    token = kept.get("token") or secrets.token_urlsafe(16)
+    handler = make_handler(directory, token)
+    with ThreadingHTTPServer((bind, port or kept.get("port", 0)), handler) as server:
+        actual_port = server.server_address[1]
+        write_json(directory / "endpoint.json", {"port": actual_port, "token": token})
+        url = f"http://{url_host(bind)}:{actual_port}/?t={token}"
+        write_json(directory / "server.json",
+                   {"pid": os.getpid(), "url": url, "bind": bind,
+                    "port": actual_port, "docs": True})
+        server.serve_forever()
+
+
+# --- Commands ---------------------------------------------------------------
+
+def stop(directory: Path) -> None:
+    info = cast("ServerInfo", read_json(directory / "server.json", {}))
+    if (pid := review_pid(directory, info)) is not None:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    (directory / "server.json").unlink(missing_ok=True)
+
+
+def review_pid(directory: Path, info: ServerInfo) -> int | None:
+    """Verify a saved PID belongs to this review before reusing or stopping it."""
+    pid = info.get("pid")
+    if pid is None or not alive(pid):
+        return None
+    process = Path(f"/proc/{pid}")
+    try:
+        args = process.joinpath("cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        if len(args) != 6 or args[2] != b"serve" or args[3] != os.fsencode(directory):
+            return None
+        script = (process.joinpath("cwd") / os.fsdecode(args[1])).resolve()
+    except (OSError, RuntimeError):
+        return None
+    return pid if script == Path(__file__).resolve() else None
+
+
+def default_range() -> str:
+    """Commits of the current branch that its base branch does not have."""
+    for base in ("upstream/HEAD", "origin/HEAD", "upstream/main", "origin/main",
+                 "upstream/master", "origin/master", "main", "master"):
+        probe = subprocess.run(["git", "rev-parse", "--verify", "--quiet",
+                                base + "^{commit}"],
+                               check=False, capture_output=True)
+        if probe.returncode == 0:
+            fork = git("merge-base", base, "HEAD").strip()
+            return f"{git('rev-parse', '--short', fork).strip()}..HEAD"
+    sys.exit("no base branch found, pass a range such as main..HEAD")
+
+
+def generate_html(args: Args, directory: Path) -> None:
+    targets = args.targets or []
+    if len(targets) != 1 or args.docs:
+        sys.exit("pass an HTML file or a directory with index.html")
+    path = Path(targets[0]).resolve()
+    single = not path.is_dir()
+    if args.page is not None and (single or Path(args.page).is_absolute()):
+        sys.exit("--page requires an HTML directory and a relative page path")
+    root = path.parent if single else path
+    entry = path if single else root / (args.page or "index.html")
+    if (not entry.resolve().is_relative_to(root) or not entry.is_file()
+            or entry.suffix.lower() not in (".html", ".htm")):
+        sys.exit(f"HTML file not found: {entry}")
+    default = path.name if single else "index.html"
+    page = entry.resolve().relative_to(root).as_posix()
+    previous = cast("DocPreview", read_json(directory / "document.json", {}))
+    same = (previous.get("root") == str(root) and previous.get("entry") == default
+            and previous.get("single") == single)
+    token = previous["token"] if same and not args.first else secrets.token_urlsafe(24)
+    url = f"/docs/{token}/{urllib.parse.quote(default)}"
+    state = cast("State", read_json(directory / "state.json", {}))
+    number = state.get("round") or 1
+    submitted = (directory / "result.json").exists()
+    if args.first:
+        number = 1
+    elif submitted or (state and state.get("document") != url):
+        number += 1
+    document: DocPreview = {"root": str(root), "entry": default,
+                            "single": single, "token": token}
+    write_json(directory / "document.json", document)
+    repo = Path(git("rev-parse", "--show-toplevel").strip()).name
+    branch = git("branch", "--show-current").strip()
+    data: Data = {"meta": {"range": str(path), "branch": branch, "repo": repo,
+                          "round": number, "session_id": url},
+                  "commits": [], "document": url, "document_page": page}
+    write_json(directory / "commits.json", data)
+    print(f"Review round {number}: {entry}")
+
+
+def cmd_generate(args: Args) -> None:
+    directory = data_dir(args)
+    if args.html:
+        return generate_html(args, directory)
+
+    def commit_id(revision: str) -> str:
+        return git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").strip()
+
+    targets = args.targets or [default_range()]
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    cur: Round = {"round": 1, "branch": branch}
+    label = None
+    if len(targets) == 1 and ".." in targets[0] and "..." not in targets[0]:
+        label = targets[0]
+        cur["base"], cur["head"] = (commit_id(side or "HEAD") for side in label.split("..", 1))
+    elif any(".." in target for target in targets):
+        sys.exit("pass one range of the form A..B or individual commit references")
+    else:
+        cur["selection"] = list(dict.fromkeys(commit_id(revision) for revision in targets))
+    data = dump_commits(cur, label)
+    previews: dict[str, DocPreview] = {}
+    commits = {commit["sha"] for commit in data["commits"]}
+    for rev, output in args.docs or []:
+        sha = commit_id(rev)
+        root = Path(output).resolve()
+        if sha not in commits:
+            sys.exit(f"documentation revision {rev} is outside the review range")
+        if not (root / "index.html").is_file():
+            sys.exit(f"documentation directory has no index.html: {root}")
+        previews[sha] = {"root": str(root), "token": secrets.token_urlsafe(24)}
+
+    # A round is one review request. A new round starts once the reviewer has
+    # pressed a button on the previous one (result.json exists). Before that,
+    # generating again replaces the current round.
+    rounds = cast("list[Round]", read_json(directory / "rounds.json", []))
+    last_round = rounds[-1] if rounds else None
+    state = cast("State", read_json(directory / "state.json", {}))
+    previous = state.get("round")
+    if args.first or last_round is None or last_round["branch"] != branch:
+        rounds = []
+        cur["session_id"] = secrets.token_urlsafe(16)
+    elif "session_id" in last_round:
+        cur["session_id"] = last_round["session_id"]
+    if (directory / "result.json").exists():
+        if previous:
+            rounds = [r for r in rounds if r["round"] <= previous]
+    elif rounds:
+        _ = rounds.pop()
+    number = rounds[-1]["round"] + 1 if rounds else 1
+    cur["round"] = number
+    if not args.first and last_round and last_round["branch"] == branch:
+        kept = {sha: preview for sha, preview in last_round.get("docs", {}).items()
+                if sha in commits}
+        previews = {**kept, **previews}
+    if previews:
+        cur["docs"] = previews
+        attach_docs(data, previews)
+    data["meta"]["round"] = number
+    if "session_id" in cur:
+        data["meta"]["session_id"] = cur["session_id"]
+    if rounds:
+        # The review marks of the previous round. A state file without a
+        # round number comes from an older version of this script.
+        saved = cast("State", read_json(directory / "state.json", {}))
+        marks = (marks_of(directory, rounds[-1]["round"])
+                 or saved.get("reviewed") or {})
+        compare(rounds[-1], cur, data, marks)
+        cur["baseline"] = data.pop("baseline")
+    # Keep the reviewed commits alive after they are rewritten.
+    ref = f"refs/review-commits/{branch}/round-{number}"
+    if "selection" in cur:
+        for index, sha in enumerate(cur["selection"], 1):
+            _ = git("update-ref", f"{ref}-item-{index}", sha)
+    else:
+        _ = git("update-ref", ref, cur["head"])
+    rounds.append(cur)
+    write_json(directory / "rounds.json", rounds)
+
+    prior_range = {key: value for key, value in (last_round or {}).items() if key != "docs"}
+    current_range = {key: value for key, value in cur.items() if key != "docs"}
+    if number == 1 and (args.first or prior_range != current_range):
+        (directory / "review-progress.json").unlink(missing_ok=True)
+    write_json(directory / "commits.json", data)
+    # The round is generated again after its server started: keep its
+    # comments, and add the review marks that this run carries over.
+    state = cast("State", read_json(directory / "state.json", {}))
+    carried = data.get("carried")
+    if state.get("round") == number and carried:
+        state["reviewed"] = {**carried, **state.get("reviewed", {})}
+        write_json(directory / "state.json", state)
+    print(f"Review round {number}" + (
+        f", compared with round {rounds[-2]['round']}" if number > 1 else ""))
+    print(f"{len(data['commits'])} commits in {data['meta']['range']}")
+    if git("status", "--porcelain", "--untracked-files=no").strip():
+        print("warning: uncommitted changes are not part of the review")
+    merge_warning(data)
+    shas = cur.get("selection") or [data["commits"][0]["sha"]]
+    pushed = sorted({remote for sha in shas
+                     for remote in git("branch", "-r", "--format=%(refname:short)",
+                                       "--contains", sha).split()})
+    if pushed:
+        print("warning: some reviewed commits are already pushed to "
+              + ", ".join(pushed))
+    print(f"Commits file: {directory / 'commits.json'}")
+
+
+def merge_warning(data: Data) -> None:
+    merges = [c for c in data.get("commits", []) if c.get("merge")]
+    if merges:
+        print(f"warning: {len(merges)} merge commit(s) in the range, the main "
+              + "branch must not get them: rebase before a pull request")
+        for commit in merges:
+            print(f"    {commit['short']} {commit['message'][0]}")
+
+
+def cmd_open(args: Args) -> None:
+    cmd_generate(args)
+    if args.set:
+        cmd_check(args)
+    args.commits = str(data_dir(args) / "commits.json")
+    cmd_start(args)
+
+
+def cmd_stop(args: Args) -> None:
+    stop(data_dir(args))
+
+
+def cmd_clean(args: Args) -> None:
+    directory = data_dir(args)
+    stop(directory)
+    if args.html:
+        shutil.rmtree(directory)
+        print(f"removed {directory}")
+        return
+    if (directory / "checkout").exists():
+        _ = git("worktree", "remove", "--force", str(directory / "checkout"))
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    refs = git("for-each-ref", "--format=%(refname)",
+               f"refs/review-commits/{branch}/").split()
+    for ref in refs:
+        _ = git("update-ref", "-d", ref)
+    shutil.rmtree(directory)
+    print(f"removed {directory} and {len(refs)} round refs")
+
+
+def cmd_start(args: Args) -> None:
+    directory = data_dir(args)
+    source = Path(args.commits).resolve()
+    if read_json(source) is None:
+        sys.exit(f"{source} is missing or is not JSON, run 'generate' first")
+    data = cast("Data", read_json(source))
+    if source != directory / "commits.json":
+        (directory / "review-progress.json").unlink(missing_ok=True)
+        write_json(directory / "commits.json", data)
+    number = data["meta"].get("round", 1)
+    session_id = data["meta"].get("session_id")
+    state = cast("State | None", read_json(directory / "state.json"))
+    if state and "session_id" not in state and session_id == state.get("document") and session_id:
+        state["session_id"] = session_id
+        write_json(directory / "state.json", state)
+    same_session = state is not None and state.get("session_id") == session_id
+    if state is None or state.get("round") != number or not same_session:
+        # First start of this round: keep the previous round aside, and
+        # start with the marks for unchanged commits, files, and messages.
+        if state is not None:
+            if state.get("round"):
+                write_json(directory / f"state.round-{state.get('round')}.json",
+                           state)
+            write_json(directory / "state.prev.json", state)
+        old: State = state if same_session and state is not None else {}
+        previous = old.get("round") or number - 1
+        comments = old.get("comments") or []
+        next_state: State = {"round": number, "revision": 0, "reviewed": data.get("carried") or {},
+                             "viewed": carry_viewed(old, data)}
+        if session_id is not None:
+            next_state["session_id"] = session_id
+        if "document" in data:
+            next_state["document"] = data["document"]
+            next_state["comments"] = comments if old.get("document") == data["document"] else []
+        else:
+            next_state["comments"] = carry(comments, data, previous)
+        write_json(directory / "state.json", next_state)
+    result = directory / "result.json"
+    if result.exists():
+        os.replace(result, directory / "result.prev.json")
+
+    info = cast("ServerInfo", read_json(directory / "server.json", {}))
+    bind = args.bind or info.get("bind") or "0.0.0.0"
+    if review_pid(directory, info) is not None:
+        same_bind = args.bind is None or bind == info.get("bind")
+        running_port = info.get("port") or urllib.parse.urlsplit(info.get("url", "")).port
+        needs_docs = data.get("document") or any(commit.get("docs") for commit in data["commits"])
+        if (same_bind and (not args.port or args.port == running_port)
+                and (info.get("docs") or not needs_docs)):
+            print(f"Review URL: {info.get('url')}")
+            print(f"Data: {directory}")
+            return
+        stop(directory)
+    with open(directory / "server.log", "w") as log:
+        process = subprocess.Popen([sys.executable, __file__, "serve", str(directory),
+                                    bind, str(args.port)],
+                                   stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                   start_new_session=True)
+    for _ in range(50):
+        info = cast("ServerInfo | None", read_json(directory / "server.json"))
+        if info and info.get("pid") == process.pid and process.poll() is None:
+            print(f"Review URL: {info.get('url')}")
+            print(f"Data: {directory}")
+            return
+        if process.poll() is not None:
+            break
+        time.sleep(0.1)
+    sys.exit(f"the server did not start, see {directory / 'server.log'}")
+
+
+def cmd_check(args: Args) -> None:
+    directory = data_dir(args)
+    if args.set:
+        write_json(directory / "check.json", {"cmd": args.set})
+        print(f"check command saved: {args.set}")
+        return
+    with (directory / "check.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("a check run is already active")
+        run_checks(directory, args.cmd, args.force)
+
+
+def run_checks(directory: Path, command: str | None, force: bool) -> None:
+    """Run each commit's checks in a separate worktree, reusing cached results."""
+    conf = cast("CheckConf", read_json(directory / "check.json", {}))
+    if command:
+        conf = {"cmd": command}
+        write_json(directory / "check.json", conf)
+    cmd = conf.get("cmd")
+    if not cmd:
+        sys.exit("no check command: pass --set '<command>' first")
+    data = cast("Data | None", read_json(directory / "commits.json"))
+    if not data:
+        sys.exit("no commits file, run 'generate' first")
+    write_json(directory / "check.pid.json", {"pid": os.getpid()})
+
+    shas = [c["sha"] for c in data["commits"]]
+    saved = cast("dict[str, CheckResult]",
+                 read_json(directory / "checks.json", {}))
+
+    def tree_of(sha: str) -> str | None:
+        out = subprocess.run(["git", "rev-parse", "-q", "--verify",
+                              sha + "^{tree}"],
+                             check=False, capture_output=True, text=True)
+        return out.stdout.strip() or None
+
+    # A commit that was only reworded, or that follows one, has a new SHA
+    # and the same tree: it keeps the result of that tree.
+    by_tree: dict[str | None, CheckResult] = {}
+    for sha, r in saved.items():
+        if r.get("cmd") == cmd and r.get("status") in ("pass", "fail"):
+            by_tree[r.get("tree") or tree_of(sha)] = r
+    trees = {sha: tree_of(sha) for sha in shas}
+    results: dict[str, CheckResult] = {}
+    reused = 0
+    for sha in shas:
+        if sha in saved:
+            results[sha] = saved[sha]
+        elif not force and trees[sha] in by_tree:
+            results[sha] = {**by_tree[trees[sha]], "tree": trees[sha]}
+            reused += 1
+    if reused:
+        print(f"{reused} results kept from commits with the same tree")
+    todo = [sha for sha in shas if force
+            or sha not in results
+            or results[sha].get("cmd") != cmd
+            or results[sha].get("status") not in ("pass", "fail")]
+    for sha in todo:
+        results[sha] = {"status": "queued", "cmd": cmd}
+    write_json(directory / "checks.json", results)
+
+    tree = directory / "checkout"
+    logs = directory / "checks"
+    logs.mkdir(exist_ok=True)
+    # The command can write an lcov tracefile to $REVIEW_COVERAGE. It is
+    # kept by tree, and gives the coverage of what each commit changes.
+    traces = directory / "coverage"
+    traces.mkdir(exist_ok=True)
+    by_sha = {c["sha"]: c for c in data["commits"]}
+
+    def coverage(sha: str) -> None:
+        trace = traces / f"{trees[sha]}.info"
+        _ = results[sha].pop("cov", None)
+        if trace.exists() and tree.exists():
+            results[sha]["cov"] = commit_coverage(
+                by_sha[sha], read_lcov(trace, os.path.realpath(tree)))
+
+    for sha in results.keys() - set(todo):
+        coverage(sha)
+    try:
+        if todo and not tree.exists():
+            _ = git("worktree", "add", "--detach", str(tree), todo[0])
+        if todo and (tree.is_symlink() or f"worktree {tree.resolve()}" not in
+                     git("worktree", "list", "--porcelain").splitlines()):
+            sys.exit("the check checkout is not a worktree of this repository")
+        env = os.environ.copy()
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+            env.pop(key, None)
+        for sha in todo:
+            results[sha] = {"status": "running", "cmd": cmd}
+            write_json(directory / "checks.json", results)
+            begin = time.monotonic()
+            log = logs / f"{sha}.log"
+            with open(log, "w") as out:
+                code = subprocess.run(["git", "-C", str(tree), "checkout",
+                                       "--detach", "--force", sha],
+                                      check=False, stdout=out,
+                                      stderr=out, env=env).returncode
+                if code == 0:
+                    # The review tool owns this detached checkout. Build
+                    # products from one commit must not carry into the next.
+                    code = subprocess.run(["git", "-C", str(tree), "clean", "-ffdx"],
+                                          check=False, stdout=out, stderr=out, env=env).returncode
+                trace = traces / f"{trees[sha]}.info"
+                trace.unlink(missing_ok=True)
+                if code == 0:
+                    code = subprocess.run(
+                        cmd, check=False, shell=True, cwd=tree,
+                        stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                        env=dict(env, REVIEW_COMMIT=sha,
+                                 REVIEW_COVERAGE=str(trace))).returncode
+            tail = ""
+            if code:
+                # The full log stays on disk. A failure only sends its tail.
+                with log.open("rb") as out:
+                    size = out.seek(0, os.SEEK_END)
+                    out.seek(-min(size, 64 * 1024), os.SEEK_END)
+                    tail = "\n".join(out.read().decode(errors="replace")
+                                     .split("\n")[-40:])
+            status = "pass" if code == 0 else "fail"
+            seconds = round(time.monotonic() - begin)
+            results[sha] = {"status": status, "cmd": cmd, "code": code,
+                            "log": str(log), "tree": trees[sha],
+                            "seconds": seconds,
+                            "tail": tail}
+            coverage(sha)
+            write_json(directory / "checks.json", results)
+            cov = results[sha].get("cov")
+            print(f"{status:4} {sha[:8]} {seconds}s" + (
+                f", changed lines covered {cov['lines'][0]}/"
+                + f"{cov['lines'][1]}, changed functions "
+                + f"{cov['funcs'][0]}/{cov['funcs'][1]}" + (
+                    f", {cov['blind']['lines']} changed lines without "
+                    + "coverage data" if cov["blind"]["lines"] else "")
+                if cov else ""),
+                  flush=True)
+    finally:
+        (directory / "check.pid.json").unlink(missing_ok=True)
+    write_json(directory / "checks.json", results)
+    current_trees = set(trees.values())
+    for trace in traces.glob("*.info"):
+        if trace.stem not in current_trees:
+            trace.unlink()
+    failed = [sha[:8] for sha in shas if results[sha]["status"] == "fail"]
+    print(f"{len(shas) - len(failed)} of {len(shas)} commits pass"
+          + (f", failed: {' '.join(failed)}" if failed else ""))
+    print(f"Logs: {logs}")
+    if failed:
+        sys.exit(1)
+
+
+def describe(comment: Thread) -> str:
+    kind = comment.get("kind")
+    text = comment.get("lineText", "")
+    since = comment.get("since")
+    view = (" [seen in the changes since "
+            + (f"review {since}" if since else "the previous review") + "]"
+            if comment.get("view") == "since" else
+            " [seen in the final result, on a line that no commit of the "
+            + "range adds]" if comment.get("commit") == "final" else "")
+    if kind == "message":
+        return f"message line {comment.get('msgLine')}: {text!r}{view}"
+    if kind == "docs":
+        page = comment.get("docPage")
+        line = comment.get("docLine")
+        if page:
+            return f"rendered documentation {page}{f':{line}' if line else ''}: {text!r}"
+        return "rendered documentation" + view
+    if kind == "diff":
+        return (f"{comment.get('file')} {comment.get('side')} line "
+                + f"{comment.get('line')} ({comment.get('lineType')}): "
+                + f"{text!r}{view}")
+    return "whole commit" + view
+
+
+def show(thread: Thread) -> None:
+    where = describe(thread)
+    if thread.get("outdated"):
+        gone = thread.get("gone")
+        where += " [written in review " + str(thread.get("round")) + (
+            ", its commit no longer exists: " + gone
+            if gone else ", this line is no longer in the commit") + "]"
+    target = (f"commit {thread['commit']} \"{thread.get('subject')}\""
+              if thread.get("commit") else "HTML review")
+    print(f"\n[{thread.get('id')}] {target}")
+    print(f"    on {where}")
+    span = thread.get("range")
+    if span:
+        print(f"    range: lines {span.get('from')} to {span.get('to')}, "
+              + "the line above is the last one:")
+        for line in span.get("lines") or []:
+            print(f"        | {line}")
+    entries: list[Reply] = [{"author": thread.get("author", "user"),
+                             "body": thread.get("body", "")}]
+    for entry in entries + (thread.get("replies") or []):
+        name = "agent" if entry.get("author") == "agent" else "reviewer"
+        for i, line in enumerate(str(entry.get("body", "")).split("\n")):
+            print(f"    {name if i == 0 else ' ' * len(name)} > {line}")
+
+
+def cmd_reply(args: Args) -> None:
+    directory = data_dir(args)
+    info = cast("ServerInfo", read_json(directory / "server.json", {}))
+    if alive(info.get("pid")) and not (directory / "result.json").exists():
+        sys.exit("the reviewer is still writing: reply after 'wait' returns")
+    state = cast("State | None", read_json(directory / "state.json"))
+    if not state:
+        sys.exit("no review state, run 'generate' and 'start' first")
+    found = [t for t in state.get("comments", [])
+             if str(t.get("id", "")).startswith(args.id)]
+    if len(found) != 1:
+        sys.exit(f"{len(found)} threads match {args.id!r}")
+    text = (sys.stdin.read() if args.text == "-" else args.text).strip()
+    if not text:
+        sys.exit("empty reply")
+    thread = found[0]
+    thread.setdefault("replies", []).append(
+        {"author": "agent", "body": text, "at": int(time.time() * 1000),
+         "round": state.get("round")})
+    status = "fixed" if args.fixed else "resolved" if args.resolve else "open"
+    thread["status"] = status
+    write_json(directory / "state.json", state)
+    print(f"{'answered' if status == 'open' else status}: {thread.get('id')}")
+
+
+def cmd_note(args: Args) -> None:
+    """Add threads written by the agent: findings for the reviewer.
+
+    The input is a JSON list of {"commit": SHA, "file": path, "line": N,
+    "body": text}. "file": "message" is the commit message. Without "file",
+    or when the line is not in the diff of the commit, the note is on the
+    whole commit.
+    """
+    directory = data_dir(args)
+    data = cast("Data | None", read_json(directory / "commits.json"))
+    if not data:
+        sys.exit("no commits file, run 'open' first")
+    source = sys.stdin.read() if args.file == "-" else Path(args.file).read_text()
+    notes = cast(object, json.loads(source))
+    threads: list[Thread] = []
+    for i, note in enumerate(cast("list[dict[str, object]]", notes)):
+        found = [c for c in data["commits"]
+                 if c["sha"].startswith(str(note.get("commit") or "?"))]
+        body = str(note.get("body") or "").strip()
+        if len(found) != 1 or not body:
+            sys.exit(f"note {i + 1}: unknown commit or empty body")
+        commit = found[0]
+        short, path, number = commit["short"], note.get("file"), note.get("line")
+        thread: Thread = {
+            "id": f"a{int(time.time() * 1000):x}{i:03d}",
+            "author": "agent", "status": "open", "replies": [],
+            "createdAt": int(time.time() * 1000) + i,
+            "round": data["meta"].get("round", 1), "commit": short,
+            "sha": commit["sha"], "subject": commit["message"][0],
+            "view": "full", "kind": "commit", "anchor": f"{short}|c"}
+        if path == "message":
+            if isinstance(number, int) and 0 < number <= len(commit["message"]):
+                thread["kind"] = "message"
+                thread["msgLine"] = number
+                thread["lineText"] = commit["message"][number - 1]
+                thread["anchor"] = f"{short}|m|{number - 1}"
+        elif path:
+            line = next((line for entry in commit["files"]
+                         if entry["path"] == path
+                         for hunk in entry["hunks"] for line in hunk["lines"]
+                         if line["t"] != "-" and line.get("n") == number), None)
+            if line:
+                # The line matched, so its number is the note's number.
+                found_number = line.get("n", 0)
+                thread["kind"] = "diff"
+                thread["file"] = str(path)
+                thread["side"] = "new"
+                thread["line"] = found_number
+                thread["lineType"] = line["t"]
+                thread["lineText"] = line["s"]
+                thread["anchor"] = f"{short}|d|{path}|new|{found_number}"
+            else:
+                body = f"`{path}:{number}`: {body}"
+        thread["body"] = body
+        threads.append(thread)
+    info = cast("ServerInfo", read_json(directory / "server.json", {}))
+    if alive(info.get("pid")) and not (directory / "result.json").exists():
+        # The reviewer is on the page: the server adds the notes.
+        url = urllib.parse.urlsplit(info.get("url", ""))
+        token = urllib.parse.parse_qs(url.query)["t"][0]
+        request = urllib.request.Request(
+            f"http://{url.netloc}/api/note", method="POST",
+            data=json.dumps({"threads": threads}).encode(),
+            headers={"X-Review-Token": token,
+                     "Content-Type": "application/json"})
+        response = cast("HTTPResponse",
+                        urllib.request.urlopen(request, timeout=10))
+        with response:
+            _ = response.read()
+    else:
+        add_notes(directory, threads)
+    on_line = sum(1 for t in threads if t.get("kind") != "commit")
+    print(f"{len(threads)} notes added, {on_line} on a line, "
+          + f"{len(threads) - on_line} on a whole commit")
+
+
+def cmd_progress(args: Args) -> None:
+    directory = data_dir(args)
+    data = cast("Data | None", read_json(directory / "commits.json"))
+    if (not data or data["meta"].get("round", 1) != 1
+            or (directory / "result.json").exists()):
+        sys.exit("progress requires an open first review round")
+    if not 0 <= args.reviewed <= len(data["commits"]):
+        sys.exit(f"reviewed must be between 0 and {len(data['commits'])}")
+    path = directory / "review-progress.json"
+    saved = read_json(path, {})
+    recorded = (set(cast("list[str]", saved.get("commits") or []))
+                if args.reviewed and isinstance(saved, dict) else set())
+    shas = {commit["sha"] for commit in data["commits"]}
+    recorded &= shas
+    for prefix in args.reviewed_commits or []:
+        matches = [sha for sha in shas if sha.startswith(prefix)]
+        if len(matches) != 1:
+            sys.exit(f"unknown or ambiguous review commit: {prefix}")
+        recorded.add(matches[0])
+    if len(recorded) > args.reviewed:
+        sys.exit("reviewed count is less than the number of recorded commits")
+    if args.reviewed == len(shas):
+        recorded = shas
+    write_json(path,
+               {"reviewed": args.reviewed, "stopped": args.stopped,
+                "total": len(shas), "commits": sorted(recorded)})
+
+
+def cmd_status(args: Args) -> None:
+    path = data_dir(args) / "result.json"
+    result = cast("Result | None", read_json(path))
+    if not result:
+        sys.exit("status requires a submitted review round")
+    result["agent_status"] = args.stage
+    write_json(path, result)
+
+
+def cmd_wait(args: Args) -> None:
+    directory = data_dir(args)
+    progress_path = directory / "review-progress.json"
+    while True:
+        result = cast("Result | None", read_json(directory / "result.json"))
+        if result:
+            break
+        progress = read_json(progress_path)
+        if isinstance(progress, dict) and progress.get("requested"):
+            state = cast("State", read_json(directory / "state.json", {}))
+            if state.get("round") == 1:
+                write_json(progress_path, {"reviewed": 0})
+                print("action: agent-review")
+                return
+        info = cast("ServerInfo", read_json(directory / "server.json", {}))
+        if review_pid(directory, info) is None:
+            sys.exit("the review server stopped before a button was pressed; "
+                     + "comments saved so far are in "
+                     + f"{directory / 'state.json'}")
+        time.sleep(1)
+    comments = sorted(result["comments"],
+                      key=lambda c: (c.get("commit", ""), c.get("createdAt", 0)))
+    todo = [c for c in comments if for_agent(c)]
+    rest = [c for c in comments if not for_agent(c)]
+    print(f"action: {result['action']}")
+    merge_warning(cast("Data", read_json(directory / "commits.json", {})))
+    print(f"threads waiting for you: {len(todo)}")
+    for thread in todo:
+        show(thread)
+    waiting = sum(1 for c in rest if c.get("status") != "resolved")
+    print(f"\nOther threads: {waiting} wait for the reviewer, "
+          + f"{len(rest) - waiting} resolved. Do not act on them.")
+    print(f"Full data: {directory / 'result.json'}")
+
+
+def main() -> None:
+    if len(sys.argv) == 5 and sys.argv[1] == "serve":
+        return serve(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]))
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
+    _ = parser.add_argument("--html", action="store_true", help="review rendered HTML without a commit")
+    sub = parser.add_subparsers(dest="command", required=True)
+    generate = sub.add_parser("generate")
+    start = sub.add_parser("start")
+    both = sub.add_parser("open")
+    for command in (generate, both):
+        _ = command.add_argument(
+            "targets", metavar="TARGET", nargs="*",
+            help="commit range, individual commits, or an HTML path with --html")
+        _ = command.add_argument("--page", metavar="PATH",
+                                 help="open this page relative to the HTML directory")
+        _ = command.add_argument(
+            "--first", action="store_true",
+            help="forget the previous rounds, start at round 1")
+        _ = command.add_argument(
+            "--docs", nargs=2, action="append", metavar=("REV", "DIRECTORY"),
+            help="attach a rendered HTML directory to a commit (repeatable)")
+    generate.set_defaults(func=cmd_generate)
+    _ = start.add_argument("commits", help="file written by 'generate'")
+    for command in (start, both):
+        _ = command.add_argument("--bind",
+                                 help="listen address, default: reuse the server or listen on all interfaces")
+        _ = command.add_argument("--port", type=int, default=0)
+    start.set_defaults(func=cmd_start)
+    _ = both.add_argument("--check-command", dest="set", metavar="CMD",
+                          help="save a command for the check button on Stack")
+    both.set_defaults(func=cmd_open)
+    sub.add_parser("wait").set_defaults(func=cmd_wait)
+    reply = sub.add_parser("reply")
+    reply_status = reply.add_mutually_exclusive_group()
+    _ = reply_status.add_argument("--fixed", action="store_true",
+                                  help="mark as fixed for the reviewer to verify")
+    _ = reply_status.add_argument("--resolve", action="store_true",
+                                  help="the comment is applied: close the thread")
+    _ = reply.add_argument("id", help="thread id printed by 'wait', or a prefix")
+    _ = reply.add_argument("text", help="the reply, or - to read it from stdin")
+    reply.set_defaults(func=cmd_reply)
+    note = sub.add_parser("note")
+    _ = note.add_argument("file", help="JSON list of notes, or - for stdin")
+    note.set_defaults(func=cmd_note)
+    progress = sub.add_parser("progress")
+    _ = progress.add_argument("reviewed", type=int, help="number of commits reviewed")
+    _ = progress.add_argument("--commit", dest="reviewed_commits", action="append",
+                              metavar="SHA", help="record a reviewed commit (repeatable)")
+    _ = progress.add_argument("--stopped", action="store_true",
+                              help="the review ended before all commits were reviewed")
+    progress.set_defaults(func=cmd_progress)
+    status = sub.add_parser("status")
+    _ = status.add_argument("stage", choices=("applying", "testing", "waiting"))
+    status.set_defaults(func=cmd_status)
+    check = sub.add_parser("check")
+    _ = check.add_argument("--set", metavar="CMD",
+                           help="save the check command, do not run it")
+    _ = check.add_argument("--cmd", help="save the check command and run it")
+    _ = check.add_argument("--force", action="store_true",
+                           help="check again the commits that have a result")
+    check.set_defaults(func=cmd_check)
+    sub.add_parser("stop").set_defaults(func=cmd_stop)
+    sub.add_parser("clean").set_defaults(func=cmd_clean)
+    args = parser.parse_args(namespace=Args())
+    if args.func is None:
+        parser.error("no command")
+    if args.page is not None and not args.html:
+        parser.error("--page requires --html")
+    if args.html and (args.command in ("check", "note", "progress") or args.set):
+        parser.error("this command requires a commit review")
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    main()
