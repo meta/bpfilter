@@ -1,6 +1,6 @@
 # Review commits or rendered HTML in a browser
 
-Use `$review` in Codex or `/review` in Claude Code to review commits. Use `$review-doc` or `/review-doc` for rendered documentation. The interactive launcher requires Git and Python 3.9 or later.
+Use `$review` in Codex or `/review` in Claude Code to review commits. Use `$review-doc` or `/review-doc` for rendered documentation. Use `$review-pr` or `/review-pr` for the [GitHub PR workflow](../README.md). The interactive launcher requires Git and Python 3.9 or later.
 
 ## Review commits
 
