@@ -211,6 +211,17 @@ Choose a path returned by ``find`` and set ``program_pin`` to that path. Use the
 
 For the meaning of pinned and attached state, see :doc:`../usage/explanation/lifecycle`.
 
+Review a change with an AI agent
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Give the agent the failing command, the expected result, and the relevant output. Choose a project skill that matches the evidence you want to review.
+
+- Use ``$review`` in Codex or ``/review`` in Claude Code to review local commits. Use browser comments to ask the agent to investigate a changed line or verify a fix.
+- Use ``$review-doc`` or ``/review-doc`` to inspect rendered documentation and comment on the affected text or code.
+- Use ``$review-pr`` or ``/review-pr`` with a GitHub pull request number or URL. Inspect the reported CI results and specialist findings in the workflow canvas.
+
+Use the relevant build or test command to verify any proposed fix.
+
 .. _development-build-documentation:
 
 Fix a missing Sphinx extension
@@ -240,6 +251,12 @@ Repository tools
      - Records stack profiles with Linux ``perf``. It can also export text for Firefox Profiler. Use ``tools/perfrec --help`` for options.
    * - ``tools/getkhdrs``
      - Reads ``compile_commands.json`` to find the Linux user-space API headers a build uses. It copies those headers and their dependencies to the destination you give it.
+   * - `tools/review/review <https://github.com/meta/bpfilter/blob/main/tools/review/commits/README.md>`__
+     - Opens local commits or rendered documentation in a browser. Use it to comment on diffs, commit messages, or selected text in a page.
+   * - `tools/review/review-pr <https://github.com/meta/bpfilter/blob/main/tools/review/README.md>`__
+     - Reviews a GitHub pull request using existing CI results and runs specialists for the affected behavior. The optional web canvas shows progress and findings.
+   * - `tools/review/review-html <https://github.com/meta/bpfilter/blob/main/tools/review/review-html.md>`__
+     - Captures local HTML at desktop and mobile widths and generates automated feedback on the initial render. It can show its steps in the same web canvas.
    * - ``tools/bfoptimizer/``
      - Automates BPF optimization and benchmarking. It needs a clean checkout and can create commits. See ``tools/bfoptimizer/README.rst`` for setup.
    * - ``tools/cmake/``
@@ -247,7 +264,7 @@ Repository tools
    * - ``tools/bpfilter*.tape``
      - VHS scripts for recording the light and dark documentation demos. The main tape documents the recording commands.
    * - ``tools/release-data`` and ``tools/release-notes-template.md``
-     - Collect release metadata and supply the release notes format. Follow :doc:`release` for the release process.
+     - Collect release metadata and supply the release notes format. The ``release-notes`` skill uses both to draft release notes. Follow :doc:`release` for the release process.
 
 Packaging
 ---------
