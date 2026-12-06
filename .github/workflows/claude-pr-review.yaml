@@ -175,7 +175,7 @@ jobs:
                       to post comments yourself — just return the JSON. You are in the upstream repo
                       without the patch applied. Do not apply it.
 
-                      Read `.claude/commands/review-pr.md` and `doc/developers/style.rst` for review guidelines.
+                      Read `doc/developers/agents/review/index.rst` and `doc/developers/style.rst` for review guidelines.
 
                       ## Phase 1: Gather context
 
@@ -197,9 +197,8 @@ jobs:
 
                       ## Phase 2: Independent parallel reviewers
 
-                      Read `.claude/commands/review-pr.md` for the review checklist.
-                      All build, test, coverage, and cleanup instructions do not apply — other CI workflows handle those.
-                      Also skip the "Output format" and "Report" sections - they are not applicable here.
+                      Apply the shared review guide.
+                      Use existing CI results for build, test, and coverage evidence.
 
                       Launch a team of 5 independent review agents. Each agent reviews the ENTIRE PR
                       independently across ALL remaining sections (Code review, Style, Documentation, Commit).
@@ -218,13 +217,13 @@ jobs:
                       with `mcp__github__get_pull_request_diff` (owner `${{ github.repository_owner }}`,
                       repo `${{ github.event.repository.name }}`, pullNumber ${{ needs.setup.outputs.pr_number }}).
                       Tell them to look at the pre-patch repo for context, and to read
-                      `.claude/commands/review-pr.md` and `doc/developers/style.rst` for review guidelines.
-                      Tell them to skip the "Output format" and "Report" subsections in review-pr.md —
-                      those are for the standalone slash-command, not for subagent output.
+                      `doc/developers/agents/review/index.rst` and `doc/developers/style.rst` for review guidelines.
 
                       Each agent works independently and must NOT communicate with other agents.
-                      Each agent must return a JSON array of issues:
+                      Each agent must return a JSON object with an `issues` array and a
+                      `process_improvements` array of strings. Format issues as:
                       `[{"file": "path", "line": <number> (optional), "severity": "must-fix|suggestion|nit", "body": "..."}]`
+                      Use the shared guide's "Evaluate the review process" section to report process problems.
 
                       Do NOT escape characters in `body`. Write plain markdown — no backslash
                       escaping of `!` or other characters.
@@ -243,14 +242,11 @@ jobs:
                       ## Phase 3: Collect, deduplicate, and summarize
 
                       After ALL 5 reviewers complete (do NOT proceed until every agent has returned):
-                      1. Collect all issues from all reviewers. Merge duplicates (same file, lines within 3 of each
-                         other, same problem). Keep ALL unique findings — each reviewer has already filtered out
-                         low-confidence issues, so everything that made it through is worth reporting.
-                         Issues found by multiple reviewers independently are higher confidence.
-                      2. Do NOT drop findings just because only one reviewer flagged them. A single reviewer
-                         catching a real issue is the whole point of having 5 independent reviewers.
-                      3. For CLAUDE.md violations that appear in 3+ existing places in the codebase, do NOT include
-                         them in `comments`. Instead, add them to the 'CLAUDE.md improvements' section of the summary.
+                      1. Collect all issues and merge duplicates (same file, lines within 3 of each other, same problem).
+                      2. Verify each unique finding against the diff and the applicable contract. Keep findings supported
+                         by the evidence, including findings raised by a single reviewer.
+                      3. When a rule in AGENTS.md differs from practice in 3+ existing places, report the discrepancy
+                         only under 'Review process' in the summary.
                       4. Check the existing inline review comments fetched in Phase 1. Do NOT include a
                          comment if one already exists on the same file and line about the same problem.
                          Also check for author replies that dismiss or reject a previous comment — do NOT
@@ -258,7 +254,10 @@ jobs:
                       5. Do NOT prefix `body` with a severity tag — the severity is already
                          captured in the `severity` field and will be added automatically when
                          posting inline comments.
-                      6. Write a `summary` field in markdown for a top-level tracking comment.
+                      6. Apply "Evaluate the review process" from the shared guide to this run. Check whether the
+                         independent reviews missed important behavior or duplicated work. Revisit material gaps
+                         where the evidence permits. Consolidate supported improvements from the agents with your own.
+                      7. Write a `summary` field in markdown for a top-level tracking comment.
 
                          **If no existing tracking comment was found (first run):**
                          Use this format:
@@ -277,12 +276,12 @@ jobs:
                          ### Nits
                          - [ ] **short title** — `file:line` — brief explanation
 
-                         ### CLAUDE.md improvements
-                         - improvement suggestion
+                         ### Review process
+                         - what happened, its effect on the review, and a change for the next run
                          ```
 
                          Omit empty sections. Each checkbox item must correspond to an entry in `comments`.
-                         If there are no issues at all, write a short message saying the PR looks good.
+                         If there are no issues, state that briefly and include any supported process improvements.
 
                          **If an existing tracking comment was found (subsequent run):**
                          Use the existing comment as the starting point. Preserve the order and wording
@@ -295,6 +294,7 @@ jobs:
                          - Preserve checkbox state that was already set by previous runs or by hand.
                          - Append any NEW issues found in this run that aren't already listed,
                            in the appropriate severity section, after the existing items.
+                         - Append new process improvements to 'Review process'. Create it if needed.
                          - Do NOT reorder, reword, or remove existing items.
 
                       ## Error tracking

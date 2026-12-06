@@ -116,6 +116,17 @@ set(doc_srcs
 	${CMAKE_CURRENT_SOURCE_DIR}/developers/modules/core/locking.rst
 	${CMAKE_CURRENT_SOURCE_DIR}/developers/modules/helpers.rst
 	${CMAKE_CURRENT_SOURCE_DIR}/developers/modules/libbpfilter/libbpfilter.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/index.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/api-contracts.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/bpf-bytecode.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/hook-parity.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/input-validation.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/kernel-lifecycle.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/memory-auditor.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/packet-performance.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/rfc-compliance.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/rule-language.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/agents/review/test-evidence.rst
 	${CMAKE_CURRENT_SOURCE_DIR}/external/benchmarks/index.rst
 	${CMAKE_CURRENT_SOURCE_DIR}/external/coverage/index.rst
 )
