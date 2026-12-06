@@ -1,0 +1,1120 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%234f8ff7'%3E%3Crect x='5' y='1' width='6' height='4' rx='1.2'/%3E%3Crect x='1' y='11' width='6' height='4' rx='1.2'/%3E%3Crect x='9' y='11' width='6' height='4' rx='1.2'/%3E%3Cpath d='M8 5v3M4 11V8h8v3' fill='none' stroke='%234f8ff7' stroke-width='1.4'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0b1017; --panel: #121923; --canvas: #0f151e; --dot: #232e41;
+    --card: #19222f; --inset: #0c121a;
+    --line: #253145; --line-strong: #3d4d68; --edge: #485a75; --edge-done: #8399b6;
+    --text: #e7edf5; --muted: #9aa9be;
+    --accent: #7ab0ff; --accent-soft: #14284a; --ok: #57d29b; --ok-soft: #10301f;
+    --danger: #ff8f8f; --danger-soft: #3a1a22; --warn: #e8bc60; --warn-soft: #33290f;
+    --shadow: none;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    font: 100%/1.5 system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --page: #f1f3f7; --panel: #fff; --canvas: #f8f9fc; --dot: #d3d9e4;
+      --card: #fff; --inset: #f4f6f9;
+      --line: #dce1e9; --line-strong: #b4bfd0; --edge: #a9b4c6; --edge-done: #66768e;
+      --text: #18212f; --muted: #586579;
+      --accent: #1c62d6; --accent-soft: #e8f1ff; --ok: #11774a; --ok-soft: #e2f5ea;
+      --danger: #c42b3a; --danger-soft: #fdecee; --warn: #885800; --warn-soft: #fbf1d9;
+      --shadow: 0 1px 2px rgb(24 33 47 / 8%);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    display: flex; flex-direction: column; height: 100vh; height: 100dvh; margin: 0;
+    background: var(--page); color: var(--text); --gutter: clamp(1rem, 2.5vw, 1.75rem);
+  }
+  h1, h2, h3, h4, p { margin: 0; }
+  button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  .top { display: flex; justify-content: space-between; align-items: center; gap: .5rem 1rem; padding: 1rem var(--gutter) .875rem; }
+  /* A long title wraps before the summary does. */
+  .top > :first-child { flex: 1 1 0; min-width: min(16rem, 100%); }
+  h1 { font-size: 1.375rem; line-height: 1.25; font-weight: 650; letter-spacing: -.015em; overflow-wrap: anywhere; }
+  h1 a { color: inherit; text-decoration: none; }
+  h1 a:hover { text-decoration: underline; }
+  #subtitle { color: var(--muted); font: .8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
+  .summary { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .375rem .75rem; min-width: 0; white-space: nowrap; }
+  #count { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
+
+  /* A status sets the color of its icon and label. */
+  [data-status=Running] { --status: var(--accent); --status-soft: var(--accent-soft); }
+  [data-status=Done] { --status: var(--ok); --status-soft: var(--ok-soft); }
+  [data-status=Failed] { --status: var(--danger); --status-soft: var(--danger-soft); }
+  [data-status=Disconnected] { --status: var(--warn); --status-soft: var(--warn-soft); }
+  .chip { display: flex; align-items: center; gap: .375rem; min-width: 0; color: var(--status, var(--muted)); font-size: .8125rem; }
+  .icon {
+    flex: none; width: 1.0625em; height: 1.0625em;
+    fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+  }
+  #status {
+    padding: .1875rem .6875rem .1875rem .5rem; border-radius: 99rem; background: var(--status-soft, var(--card)); font-weight: 550;
+  }
+
+  main {
+    flex: 1; display: grid; grid-template-columns: minmax(20rem, 5fr) minmax(0, 7fr); gap: 1rem;
+    min-height: 0; padding: 0 var(--gutter) var(--gutter);
+  }
+  #frame, #inspector { min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: .875rem; scrollbar-width: thin; }
+  #frame { background: radial-gradient(circle, var(--dot) 1px, transparent 1px) 0 0 / 20px 20px local var(--canvas); }
+  #graph { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1.75rem; padding: 1.5rem 1.25rem; }
+  #edges {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    fill: none; stroke: var(--edge); stroke-width: 1.5; pointer-events: none;
+  }
+  #edges .done { stroke: var(--edge-done); }
+
+  /* A rank holds the steps that share a depth. JavaScript sets --columns to fit the frame. */
+  .rank {
+    /* A positioned rank stays above the edge layer. */
+    --width: 12.5rem; position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: .625rem .75rem;
+    width: min(100%, calc(var(--columns) * var(--width) + (var(--columns) - 1) * .75rem));
+  }
+  .rank.single { --width: 15rem; }
+  .rank.group {
+    width: min(100%, calc(var(--columns) * var(--width) + (var(--columns) - 1) * .75rem + 1.375rem));
+    padding: .625rem; border: 1px dashed var(--line-strong); border-radius: .875rem; background: var(--canvas);
+  }
+  .step {
+    flex: 0 0 calc((100% - (var(--columns) - 1) * .75rem) / var(--columns));
+    display: grid; align-content: start; gap: .1875rem; min-width: 0;
+    padding: .5rem .625rem .5625rem; text-align: left; background: var(--card); border: 1px solid var(--line);
+    border-radius: .625rem; box-shadow: var(--shadow); transition: background-color .15s, border-color .15s, box-shadow .15s;
+  }
+  .step[data-status=Running] { background: var(--accent-soft); border-color: var(--accent); }
+  .step[data-status=Failed] { background: var(--danger-soft); border-color: var(--danger); }
+  .step[data-status=Waiting] .step-label, .step[data-status=Skipped] .step-label { color: var(--muted); }
+  @media (hover: hover) {
+    .step:hover { box-shadow: 0 0 0 1px var(--muted); }
+    #close:hover, .copy:hover, #usage:hover { color: var(--text); border-color: var(--line-strong); }
+  }
+  .step[aria-pressed=true] { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); }
+  .step-label {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    font-size: .875rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere;
+  }
+  .step-status { overflow: hidden; text-overflow: ellipsis; }
+  .step-time { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* A step that can carry badges keeps their line, so that its card does not grow when they arrive. */
+  .step .badges { min-height: 1.25rem; margin-top: .0625rem; }
+
+  #inspector { background: var(--panel); }
+  #inspector > header {
+    position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem;
+    padding: .875rem 1.25rem .75rem; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  h2 { font-size: 1.125rem; line-height: 1.35; font-weight: 650; overflow-wrap: anywhere; }
+  #step-status { margin-top: .125rem; font-variant-numeric: tabular-nums; }
+  #close, .copy, #usage { color: var(--muted); background: none; border: 1px solid var(--line); border-radius: .4375rem; }
+  #close { flex: none; width: 2rem; height: 2rem; font-size: 1.25rem; line-height: 1; }
+  .copy { padding: .0625rem .5rem; font-size: .75rem; }
+  #usage { padding: .125rem .5625rem; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+  #detail { display: grid; gap: 1.125rem; padding: 1.125rem 1.25rem 1.5rem; }
+  #detail > * { min-width: 0; }
+  .placeholder { color: var(--muted); font-size: .9375rem; }
+  .lead { font-size: 1rem; font-weight: 550; overflow-wrap: anywhere; }
+  a { color: var(--accent); text-underline-offset: .15em; }
+  h3 { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  .section-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: .5rem; }
+  .question {
+    margin-top: .5rem; padding: .625rem .875rem; border-left: 3px solid var(--accent); border-radius: 0 .5rem .5rem 0;
+    background: var(--accent-soft); overflow-wrap: anywhere;
+  }
+  /* A tone colors a badge, the icon of a widget, or the icon of a list item. */
+  [data-tone=ok] { --tone: var(--ok); --tone-soft: var(--ok-soft); }
+  [data-tone=danger] { --tone: var(--danger); --tone-soft: var(--danger-soft); }
+  [data-tone=warn] { --tone: var(--warn); --tone-soft: var(--warn-soft); }
+  [data-tone=accent] { --tone: var(--accent); --tone-soft: var(--accent-soft); }
+  .badges { display: flex; flex-wrap: wrap; gap: .25rem; min-width: 0; }
+  .badge {
+    display: inline-flex; align-items: center; gap: .1875rem; max-width: 100%; height: 1.25rem; padding: 0 .4375rem 0 .3125rem;
+    border-radius: 99rem; color: var(--tone, var(--muted)); background: var(--tone-soft, var(--inset));
+    font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .badge .icon { width: .8125rem; height: .8125rem; stroke-width: 2; }
+  .badge span { overflow: hidden; text-overflow: ellipsis; }
+  .section summary { display: flex; align-items: center; gap: .5rem; cursor: pointer; list-style: none; }
+  .section summary::-webkit-details-marker { display: none; }
+  .section summary::after { content: '›'; margin-left: auto; color: var(--muted); transition: transform .15s; }
+  .section[open] summary::after { transform: rotate(90deg); }
+  .count { padding: 0 .4375rem; border-radius: 99rem; background: var(--inset); color: var(--muted); font-size: .6875rem; font-weight: 600; }
+  .items { margin: .5rem 0 0; padding: 0; border: 1px solid var(--line); border-radius: .625rem; list-style: none; }
+  .items > li { display: flex; gap: .625rem; padding: .5625rem .75rem; }
+  .items > li + li { border-top: 1px solid var(--line); }
+  .items > li > .icon { margin-top: .1875rem; color: var(--tone, var(--muted)); }
+  .items > li > div { flex: 1; display: grid; gap: .25rem; min-width: 0; }
+  .item-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .125rem .75rem; }
+  .item-title { font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
+  .item-meta { margin-left: auto; color: var(--muted); font: .75rem var(--mono); overflow-wrap: anywhere; }
+  .items .prose { font-size: .875rem; }
+  .widgets { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .5rem; }
+  .widget {
+    display: flex; align-items: center; gap: .625rem; min-width: 0; padding: .5rem .625rem;
+    border: 1px solid var(--line); border-radius: .625rem;
+  }
+  /* A tile with text is as wide as its value, so a name or a commit ID stays on one line when the row has room. */
+  .widgets.flow { display: flex; flex-wrap: wrap; }
+  .flow .widget { min-width: 8.5rem; max-width: 100%; }
+  .widget .icon {
+    flex: none; width: 2rem; height: 2rem; padding: .4375rem; border-radius: .5rem;
+    color: var(--tone, var(--accent)); background: var(--tone-soft, var(--accent-soft));
+  }
+  .widget div { display: grid; min-width: 0; }
+  .widget strong { font-size: .9375rem; font-weight: 650; line-height: 1.3; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .widget span { color: var(--muted); font-size: .6875rem; }
+  .usage { display: grid; gap: .5rem; }
+  .usage summary { width: max-content; color: var(--muted); font-size: .8125rem; cursor: pointer; }
+  .usage summary::before, .file summary::before { content: '›'; display: inline-block; width: .875rem; color: var(--muted); transition: transform .15s; }
+  .usage [open] summary::before, .file[open] summary::before { transform: rotate(90deg); }
+  .usage summary::-webkit-details-marker { display: none; }
+  .usage summary { list-style: none; }
+  .usage details > :not(summary) { margin-top: .5rem; }
+
+  pre, code { font-family: var(--mono); tab-size: 4; }
+  pre {
+    margin: 0; padding: .75rem .875rem; border-radius: .5rem; background: var(--inset);
+    font-size: .8125rem; line-height: 1.55; scrollbar-width: thin;
+  }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .error { border-left: 3px solid var(--danger); background: var(--danger-soft); }
+  .diff { padding: .5rem 0; border-radius: 0; overflow-x: auto; }
+  .diff code { display: inline-block; min-width: 100%; }
+  .diff span { display: block; padding: 0 .875rem; }
+  .diff .header { color: var(--muted); }
+  .diff .hunk { color: var(--accent); }
+  .diff .added { background: var(--ok-soft); }
+  .diff .removed { background: var(--danger-soft); }
+  .file { margin-top: .375rem; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; }
+  .file summary {
+    display: flex; align-items: center; gap: .5rem; padding: .375rem .625rem; cursor: pointer;
+    background: var(--inset); font: .8125rem var(--mono); list-style: none;
+  }
+  .file summary::-webkit-details-marker { display: none; }
+  .file summary > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+  .prose { max-width: 46rem; font-size: .9375rem; line-height: 1.6; overflow-wrap: anywhere; }
+  .prose > * { margin: 0 0 .75em; }
+  .prose > :last-child, .prose li > :last-child, .prose blockquote > :last-child { margin-bottom: 0; }
+  .prose :is(h4, h5, h6) { margin-top: 1.25em; font-size: 1em; line-height: 1.35; }
+  .prose h4 { font-size: 1.125em; }
+  .prose > :first-child { margin-top: 0; }
+  .prose :is(ul, ol) { padding-left: 1.375em; }
+  .prose li { margin: .25em 0; }
+  .prose li > * { margin: .25em 0; }
+  .prose li > p { margin: 0 0 .5em; }
+  .prose .task { list-style: none; }
+  .prose .task input { margin: 0 .4375em 0 -1.375em; vertical-align: -.0625em; }
+  .prose code { padding: .1em .3em; border-radius: .25rem; background: var(--inset); font-size: .85em; line-height: 1; }
+  .prose pre { overflow-x: auto; }
+  .prose pre code { padding: 0; background: none; font-size: inherit; }
+  .prose blockquote { padding-left: .875rem; border-left: 3px solid var(--line-strong); color: var(--muted); }
+  .prose hr { height: 1px; border: 0; background: var(--line); }
+  /* Separate borders stay with a cell that sticks while its table scrolls. */
+  .table { overflow-x: auto; scrollbar-width: thin; }
+  table { border-top: 1px solid var(--line); border-spacing: 0; font-size: .875rem; }
+  th, td { padding: .25rem .625rem; border: solid var(--line); border-width: 0 1px 1px 0; text-align: left; overflow-wrap: normal; }
+  :is(th, td):first-child { border-left-width: 1px; }
+  td { background: var(--panel); }
+  th { background: var(--inset); }
+  .numbers { margin-top: .5rem; }
+  .numbers table { width: 100%; }
+  .numbers :is(th, td) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .numbers :is(th, td):first-child { position: sticky; left: 0; }
+  .numbers :is(th, td):not(:first-child) { text-align: right; }
+  .numbers .total { font-weight: 650; }
+
+  @keyframes spin { to { transform: rotate(1turn); } }
+  @keyframes appear { from { opacity: 0; } }
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+    .step { animation: appear .3s; }
+    [data-status=Running] > .icon { animation: spin 1s linear infinite; }
+  }
+  /* One column: the page scrolls and the inspector follows the graph. */
+  @media (max-width: 56rem) {
+    body { display: block; height: auto; }
+    .top { flex-wrap: wrap; }
+    .top > :first-child { flex-basis: auto; }
+    main { display: block; }
+    #frame, #inspector { overflow: visible; }
+    #inspector { margin-top: 1rem; scroll-margin-top: .5rem; }
+    #inspector > header { border-radius: .875rem .875rem 0 0; }
+  }
+  /* On a phone, the tiles with text fill their row. */
+  @media (max-width: 30rem) {
+    .flow .widget { flex-grow: 1; }
+  }
+</style>
+<header class="top">
+  <div><div id="subtitle" hidden></div><h1 id="title">Workflow</h1></div>
+  <div class="summary">
+    <span id="badges" class="badges"></span>
+    <button id="usage" type="button" title="Show the run summary" hidden></button>
+    <p id="count"></p>
+    <span id="status" class="chip" role="status" data-status="Waiting">
+      <svg class="icon" aria-hidden="true"><use href="#icon-Waiting"/></svg><span>Connecting</span>
+    </span>
+  </div>
+</header>
+<main>
+  <div id="frame">
+    <div id="graph" role="group" aria-label="Workflow steps"><svg id="edges" aria-hidden="true"></svg></div>
+  </div>
+  <aside id="inspector" aria-labelledby="step-title">
+    <header>
+      <div>
+        <h2 id="step-title">Step details</h2>
+        <p id="step-status" class="chip" hidden><svg class="icon" aria-hidden="true"><use/></svg><span></span></p>
+      </div>
+      <button id="close" type="button" aria-label="Close step details" hidden>×</button>
+    </header>
+    <div id="detail"><p class="placeholder">Select a step to inspect its details.</p></div>
+  </aside>
+</main>
+<template id="step">
+  <button class="step" type="button">
+    <span class="step-label"></span>
+    <span class="chip">
+      <svg class="icon" aria-hidden="true"><use/></svg><span class="step-status"></span><span class="step-time"></span>
+    </span>
+    <span class="badges" hidden></span>
+  </button>
+</template>
+<svg style="display: none">
+  <symbol id="icon-Waiting" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25" stroke-dasharray="2.1 2.81"/></symbol>
+  <symbol id="icon-Running" viewBox="0 0 16 16"><path d="M8 1.75A6.25 6.25 0 1 1 1.75 8"/></symbol>
+  <symbol id="icon-Done" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m5.3 8.3 1.85 1.85 3.55-3.9"/></symbol>
+  <symbol id="icon-Failed" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m6 6 4 4m0-4-4 4"/></symbol>
+  <symbol id="icon-Skipped" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M5.4 8h5.2"/></symbol>
+  <symbol id="icon-Stopped" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M6.25 6.25h3.5v3.5h-3.5z"/></symbol>
+  <symbol id="icon-cost" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M9.9 6.3C9.6 5.6 8.9 5.2 8 5.2c-1.1 0-1.9.6-1.9 1.4 0 1.9 3.8.9 3.8 2.8 0 .8-.8 1.4-1.9 1.4-.9 0-1.6-.4-1.9-1.1M8 4v8"/></symbol>
+  <symbol id="icon-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.6V8l2.3 1.5"/></symbol>
+  <symbol id="icon-turns" viewBox="0 0 16 16"><path d="M2.5 7a5.5 5.5 0 0 1 9.7-2.8l1.3 1.3m0-3v3h-3M13.5 9a5.5 5.5 0 0 1-9.7 2.8l-1.3-1.3m0 3v-3h3"/></symbol>
+  <symbol id="icon-tokens" viewBox="0 0 16 16"><path d="m8 2 6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3"/></symbol>
+  <symbol id="icon-input" viewBox="0 0 16 16"><path d="M8 2v7.5m-3-3 3 3 3-3M2.5 11v2.5h11V11"/></symbol>
+  <symbol id="icon-output" viewBox="0 0 16 16"><path d="M8 9.5V2M5 5l3-3 3 3M2.5 11v2.5h11V11"/></symbol>
+  <symbol id="icon-finding" viewBox="0 0 16 16"><path d="M3.5 14.25V2.5h8.75l-2 2.75 2 2.75H3.5"/></symbol>
+  <symbol id="icon-question" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3M8 11.5v.1"/></symbol>
+  <symbol id="icon-pass" viewBox="0 0 16 16"><path d="m3.25 8.5 3 3 6.5-7"/></symbol>
+  <symbol id="icon-fail" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></symbol>
+  <symbol id="icon-plus" viewBox="0 0 16 16"><path d="M8 3.25v9.5M3.25 8h9.5"/></symbol>
+  <symbol id="icon-minus" viewBox="0 0 16 16"><path d="M3.25 8h9.5"/></symbol>
+  <symbol id="icon-commit" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.75"/><path d="M1.5 8h3.75m5.5 0h3.75"/></symbol>
+  <symbol id="icon-file" viewBox="0 0 16 16"><path d="M4 1.75h5l3 3v9.5H4zm5 0v3h3"/></symbol>
+  <symbol id="icon-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5" r="1.6"/><path d="M4.5 5.1v5.8m7-4.3c0 2.5-2.6 2.8-5.7 3.4"/></symbol>
+  <symbol id="icon-user" viewBox="0 0 16 16"><circle cx="8" cy="5.25" r="2.75"/><path d="M2.75 13.75c.6-2.7 2.7-4 5.25-4s4.65 1.3 5.25 4"/></symbol>
+  <symbol id="icon-agent" viewBox="0 0 16 16"><rect x="3" y="5.5" width="10" height="7.75" rx="2"/><path d="M8 5.5V3M6.25 8.75v1m3.5-1v1"/><circle cx="8" cy="2.4" r=".6"/></symbol>
+  <symbol id="icon-issue" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="8" r="1.25"/></symbol>
+  <symbol id="icon-comment" viewBox="0 0 16 16"><path d="M2.5 3h11v7.5H8L5 13v-2.5H2.5z"/></symbol>
+  <symbol id="icon-cache" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></symbol>
+</svg>
+<script>
+  const frame = document.getElementById('frame');
+  const graph = document.getElementById('graph');
+  const edgeLayer = document.getElementById('edges');
+  const statusLabel = document.getElementById('status');
+  const inspector = document.getElementById('inspector');
+  const stepTitle = document.getElementById('step-title');
+  const stepStatus = document.getElementById('step-status');
+  const detail = document.getElementById('detail');
+  const closeButton = document.getElementById('close');
+  const usageButton = document.getElementById('usage');
+  const stepTemplate = document.getElementById('step');
+  const stepButtons = new Map();
+  const currency = {style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol'};
+  const dollars = new Intl.NumberFormat(undefined, currency);
+  const cents = new Intl.NumberFormat(undefined, {...currency, maximumSignificantDigits: 3});
+  // The "en-US" locale gives the K and M suffixes that token counts use.
+  const compact = new Intl.NumberFormat('en-US', {notation: 'compact', maximumSignificantDigits: 3});
+  // A token kind has a column title, its key in a step's usage, its key in a model's usage, and an icon.
+  const TOKEN_KINDS = [
+    ['Uncached input', 'input_tokens', 'inputTokens', 'input'], ['Output', 'output_tokens', 'outputTokens', 'output'],
+    ['Cache read', 'cache_read_input_tokens', 'cacheReadInputTokens', 'cache'],
+    ['Cache write', 'cache_creation_input_tokens', 'cacheCreationInputTokens', 'cache'],
+  ];
+  // The details of each step by step ID: the tag of the version asked for, its data, and its request.
+  const details = new Map();
+  let snapshot;
+  let version;
+  let connected = false;
+  let receivedAt;
+  let selectedStep;
+  let shownDetail;
+  let dismissed = false;
+  let usageOpen = false;
+
+  function element(tag, text, parent, className) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) node.className = className;
+    parent.append(node);
+    return node;
+  }
+
+  // Keep unchanged text nodes so that a poll does not clear a text selection.
+  function setText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function setChip(chip, status, text, icon = status) {
+    chip.dataset.status = status;
+    chip.querySelector('use').setAttribute('href', `#icon-${icon}`);
+    setText(chip.querySelector('span'), text);
+  }
+
+  function link(parent, url) {
+    const anchor = element('a', '', parent);
+    Object.assign(anchor, {href: url, target: '_blank', rel: 'noopener noreferrer'});
+    return anchor;
+  }
+
+  function icon(name, parent) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.append(document.createElementNS('http://www.w3.org/2000/svg', 'use'));
+    svg.firstChild.setAttribute('href', `#icon-${name}`);
+    parent.append(svg);
+  }
+
+  function drawBadges(container, badges) {
+    const key = JSON.stringify(badges);
+    if (container.dataset.key === key) return;
+    container.dataset.key = key;
+    container.replaceChildren();
+    for (const {icon: name, text, tone, title} of badges) {
+      const badge = element('span', '', container, 'badge');
+      if (tone) badge.dataset.tone = tone;
+      if (title) badge.title = title;
+      if (name) icon(name, badge);
+      element('span', text ?? '', badge);
+    }
+  }
+
+  // Show each value as a tile with an icon and a label. Numbers share equal columns.
+  function widgets(parent, rows, flow = false) {
+    const shown = rows.filter(({value}) => value != null && value !== '');
+    if (!shown.length) return;
+    const grid = element('div', '', parent, flow ? 'widgets flow' : 'widgets');
+    for (const {icon: name, label, value, tone, title} of shown) {
+      const text = typeof value === 'number' ? value.toLocaleString() : String(value);
+      const tile = element('div', '', grid, 'widget');
+      if (tone) tile.dataset.tone = tone;
+      if (title) tile.title = title;
+      if (name) icon(name, tile);
+      const body = element('div', '', tile);
+      element('strong', text, body);
+      element('span', label, body);
+    }
+  }
+
+  // An amount below one dollar keeps three significant digits.
+  function cost(value) {
+    if (!Number.isFinite(value)) return null;
+    return (value < 1 ? cents : dollars).format(value);
+  }
+
+  // The server reports the snapshot age, so the browser clock only measures the time since the response.
+  function elapsed(step) {
+    if (step.elapsed == null) return null;
+    const current = step.status === 'Running' ? snapshot.age + (performance.now() - receivedAt) / 1000 : 0;
+    return Math.max(0, step.elapsed + current);
+  }
+
+  function formatTime(seconds, running) {
+    const total = Math.round(seconds);
+    const padded = String(total % 60).padStart(2, '0');
+    if (running) return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds) % 60).padStart(2, '0')}`;
+    if (seconds < 0.0005) return '<1 ms';
+    if (seconds < 0.9995) return `${Math.round(seconds * 1000)} ms`;
+    if (seconds < 59.95) return `${seconds.toFixed(1)} s`;
+    return total < 3600 ? `${Math.floor(total / 60)}m ${padded}s` : `${Math.floor(total / 3600)}h ${String(Math.floor(total / 60) % 60).padStart(2, '0')}m`;
+  }
+
+  function stepTime(step) {
+    const duration = elapsed(step);
+    return duration === null ? '' : formatTime(duration, step.status === 'Running');
+  }
+
+  /*
+   * Render the Markdown that reviews use: headings, lists, tables, quotes,
+   * code, emphasis, and links. Other syntax stays visible as written.
+   * Build DOM nodes only, because the source is untrusted.
+   */
+  const ITEM = /^( *)([-*+]|\d{1,9}[.)]) +(.*)$/;
+  const BLOCK_START = /^ {0,3}(?:#{1,6}\s|>|`{3,}|~{3,}|(?:[-*+]|1[.)]) +\S|([-*_])(?: *\1){2,} *$)/;
+  const INLINE = new RegExp([
+    /(?<fence>`{1,3})(?!`)(?<code>[\s\S]*?[^`])\k<fence>(?!`)/,
+    /!?\[(?<label>(?:[^\[\]]|\[[^\[\]]*\])*)\]\(\s*<?(?<target>https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)>?(?:\s+"[^"]*")?\s*\)/,
+    /<(?<bracketed>https?:\/\/[^\s<>]+)>/,
+    /(?<bare>https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))*[^\s<>().,;:!?'"*_\]])/,
+    // Emphasis starts after a non-word character and ends before the next such marker.
+    // Identifiers keep their underscores and asterisks.
+    /(?<beforeStrong>^|[^\w*\\])(?<strongMark>\*\*|__)(?=\S)(?<strong>(?:(?![\W_]\k<strongMark>)[\s\S])*?\S)\k<strongMark>(?![\w*])/,
+    /(?<beforeEm>^|[^\w*\\])(?<emMark>[*_])(?=[^\s*_])(?<em>(?:(?![\W_]\k<emMark>)[\s\S])*?[^\s*_])\k<emMark>(?![\w*])/,
+    /\\(?<escaped>[!-\/:-@\[-`{-~])/,
+    // Skip other backticks as one run, so a long run costs one attempt.
+    /`+/,
+  ].map(pattern => pattern.source).join('|'), 'g');
+
+  function inline(source, parent, linked) {
+    let last = 0;
+    for (const match of source.matchAll(INLINE)) {
+      const {code, label, target, bracketed, bare, strong, em, escaped} = match.groups;
+      const before = match.groups.beforeStrong ?? match.groups.beforeEm ?? '';
+      parent.append(source.slice(last, match.index) + before);
+      last = match.index + match[0].length;
+      const url = target ?? bracketed ?? bare;
+      if (code !== undefined) {
+        const text = code.replace(/\n/g, ' ');
+        element('code', /^ .*\S.* $/.test(text) ? text.slice(1, -1) : text, parent);
+      } else if (url !== undefined) {
+        // A link label cannot hold another link.
+        const anchor = linked ? parent : link(parent, url);
+        if (label) inline(label, anchor, true);
+        else anchor.append(url);
+      } else if (strong ?? em) {
+        inline(strong ?? em, element(strong ? 'strong' : 'em', '', parent), linked);
+      } else {
+        parent.append(escaped ?? match[0]);
+      }
+    }
+    parent.append(source.slice(last));
+  }
+
+  const tableAt = (lines, index) => lines[index].includes('|')
+    && /^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/.test(lines[index + 1] ?? '') && lines[index + 1].includes('|');
+
+  function table(lines, start, parent) {
+    const cells = line => line.trim().replace(/^\|/, '').replace(/\|$/, '').replace(/\\\|/g, '\0')
+      .split('|').map(cell => cell.replace(/\0/g, '|').trim());
+    const alignments = cells(lines[start + 1]).map(cell => cell.endsWith(':') ? (cell.startsWith(':') ? 'center' : 'right') : '');
+    const grid = element('table', '', element('div', '', parent, 'table'));
+    const row = (line, tag, section) => {
+      const cellRow = element('tr', '', section);
+      cells(line).forEach((cell, index) => {
+        const node = element(tag, '', cellRow);
+        node.style.textAlign = alignments[index] || '';
+        inline(cell, node);
+      });
+    };
+    row(lines[start], 'th', element('thead', '', grid));
+    const body = element('tbody', '', grid);
+    let end = start + 2;
+    while (end < lines.length && lines[end].includes('|')) row(lines[end++], 'td', body);
+    return end;
+  }
+
+  function list(lines, start, parent) {
+    const ordered = /\d/.test(lines[start].match(ITEM)[2]);
+    const container = element(ordered ? 'ol' : 'ul', '', parent);
+    if (ordered) container.start = parseInt(lines[start], 10);
+    let index = start;
+    while (index < lines.length) {
+      const match = lines[index].match(ITEM);
+      if (!match || /\d/.test(match[2]) !== ordered) break;
+      const nested = match[1].length + 2;
+      const content = [match[3]];
+      for (index++; index < lines.length; index++) {
+        const line = lines[index];
+        const indent = line.search(/\S/);
+        if (indent < 0) {
+          // A blank line stays in the item only when indented content follows it.
+          const next = lines.slice(index).find(text => text.trim());
+          if (!next || next.search(/\S/) < nested) break;
+          content.push('');
+        } else if (indent >= nested) {
+          content.push(line.slice(Math.min(indent, nested + match[2].length - 1)));
+        } else if (ITEM.test(line) || BLOCK_START.test(line)) {
+          break;
+        } else {
+          content.push(line.trim());
+        }
+      }
+      const item = element('li', '', container);
+      const task = content[0].match(/^\[([ xX])\] +/);
+      if (task) {
+        content[0] = content[0].slice(task[0].length);
+        item.className = 'task';
+        Object.assign(element('input', '', item), {type: 'checkbox', disabled: true, checked: task[1] !== ' '});
+      }
+      blocks(content, item, !content.includes(''));
+      // Blank lines between items keep them in one list.
+      while (index < lines.length && !lines[index].trim()) index++;
+    }
+    return index;
+  }
+
+  function blocks(lines, parent, tight) {
+    for (let index = 0; index < lines.length;) {
+      const line = lines[index];
+      const fence = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      const heading = line.match(/^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
+      let end = index + 1;
+      if (!line.trim()) {
+        // Blank lines only separate blocks.
+      } else if (fence) {
+        const closing = new RegExp(`^ {0,3}${fence[1][0]}{${fence[1].length},}\\s*$`);
+        while (end < lines.length && !closing.test(lines[end])) end++;
+        element('code', lines.slice(index + 1, end).join('\n'), element('pre', '', parent));
+        end++;
+      } else if (heading) {
+        // The inspector uses h2 and h3, so Markdown headings start at h4.
+        inline(heading[2], element(`h${Math.min(6, heading[1].length + 3)}`, '', parent));
+      } else if (/^ {0,3}([-*_])(?: *\1){2,} *$/.test(line)) {
+        element('hr', '', parent);
+      } else if (/^ {0,3}>/.test(line)) {
+        while (end < lines.length && /^ {0,3}>/.test(lines[end])) end++;
+        blocks(lines.slice(index, end).map(text => text.replace(/^ {0,3}> ?/, '')), element('blockquote', '', parent));
+      } else if (ITEM.test(line)) {
+        end = list(lines, index, parent);
+      } else if (tableAt(lines, index)) {
+        end = table(lines, index, parent);
+      } else {
+        while (end < lines.length && lines[end].trim() && !BLOCK_START.test(lines[end]) && !tableAt(lines, end)) end++;
+        // An item of a list without blank lines holds its text directly.
+        inline(lines.slice(index, end).map(text => text.trim()).join('\n'), tight ? parent : element('p', '', parent));
+      }
+      index = end;
+    }
+  }
+
+  function markdown(source, parent) {
+    const expandTabs = line => line.replace(/^[ \t]+/, space => space.replace(/\t/g, '    '));
+    blocks(source.split(/\r?\n/).map(expandTabs), parent);
+  }
+
+  // Show a diff as one block for each file. A block draws its lines when it opens, so a large diff shows at once.
+  function diff(source, parent) {
+    const lines = source.replace(/\n$/, '').split('\n');
+    const files = [];
+    for (const line of lines) {
+      if (line.startsWith('diff ') || !files.length) files.push({lines: [], added: 0, removed: 0, header: true});
+      const file = files.at(-1);
+      // File headers end at the first hunk, so a removed "-- text" line stays a removal.
+      if (line.startsWith('@@')) file.header = false;
+      else if (!file.header && line[0] === '+') file.added++;
+      else if (!file.header && line[0] === '-') file.removed++;
+      file.lines.push(line);
+    }
+    const toggle = element('button', '', parent, 'copy');
+    const blocks = files.map(file => {
+      const block = element('details', '', parent, 'file');
+      const summary = element('summary', '', block);
+      const [, from, to] = file.lines[0].match(/^diff --git a\/(.*) b\/(.*)$/) ?? [];
+      element('span', to === undefined ? file.lines[0] : from === to ? to : `${from} → ${to}`, summary);
+      drawBadges(element('span', '', summary, 'badges'), [
+        {icon: 'plus', text: String(file.added), tone: 'ok'}, {icon: 'minus', text: String(file.removed), tone: 'danger'},
+      ]);
+      block.addEventListener('toggle', () => {
+        if (!block.open || block.querySelector('pre')) return;
+        const code = element('code', '', element('pre', '', block, 'diff'));
+        let header = true;
+        for (const line of file.lines) {
+          if (line.startsWith('@@')) header = false;
+          const kind = line.startsWith('@@') ? 'hunk' : header ? 'header' : {'+': 'added', '-': 'removed'}[line[0]];
+          element('span', `${line}\n`, code, kind);
+        }
+      });
+      return block;
+    });
+    const open = state => {
+      for (const block of blocks) {
+        block.open = state;
+        // The toggle event comes later. Draw the lines now, so that an open block is never empty.
+        block.dispatchEvent(new Event('toggle'));
+      }
+      toggle.textContent = state ? 'Collapse all' : 'Expand all';
+    };
+    toggle.type = 'button';
+    toggle.addEventListener('click', () => open(toggle.textContent === 'Expand all'));
+    open(lines.length <= 1000);
+  }
+
+  function drawOutput(source, format, parent) {
+    const body = element('div', '', parent, format === 'markdown' ? 'prose' : '');
+    try {
+      if (format === 'markdown') return markdown(source, body);
+      if (format === 'diff') return diff(source, body);
+    } catch (error) {
+      // Deeply nested Markdown can exhaust the stack. Show the source instead.
+      body.className = '';
+    }
+    body.replaceChildren();
+    element('pre', source, body, format === 'error' ? 'text error' : 'text');
+  }
+
+  // The clipboard API needs a secure context, which a LAN address is not.
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (error) {
+      const area = element('textarea', text, document.body);
+      Object.assign(area.style, {position: 'fixed', top: 0, opacity: 0});
+      area.readOnly = true;
+      area.select();
+      const copied = document.execCommand('copy');
+      area.remove();
+      return copied;
+    }
+  }
+
+  // Add the reported values. The sum is undefined when no value is reported.
+  function sum(values) {
+    const reported = values.filter(Number.isFinite);
+    return reported.length ? reported.reduce((total, value) => total + value) : undefined;
+  }
+
+  // A usage row has a name, a cost, and one count for each token kind.
+  function totalUsage(name, rows) {
+    const tokens = TOKEN_KINDS.map((_, kind) => sum(rows.map(row => row.tokens[kind])));
+    return {name, cost: sum(rows.map(row => row.cost)), tokens};
+  }
+
+  function stepUsage() {
+    return (snapshot?.steps ?? []).filter(step => step.metrics).map(({label, metrics}) => ({
+      name: label, cost: metrics.cost_usd, tokens: TOKEN_KINDS.map(([, key]) => metrics.usage?.[key]), metrics,
+    }));
+  }
+
+  function usageTable(parent, label, rows, total) {
+    const section = element('section', '', parent);
+    element('h3', `Cost and tokens by ${label.toLowerCase()}`, section);
+    const table = element('table', '', element('div', '', section, 'table numbers'));
+    const line = (tag, cells, className) => {
+      const row = element('tr', '', table, className);
+      for (const cell of cells) element(tag, cell ?? '', row);
+    };
+    const cells = row => [row.name, cost(row.cost), ...row.tokens.map(count => count?.toLocaleString())];
+    line('th', [label, 'Cost', ...TOKEN_KINDS.map(([title]) => title)]);
+    for (const row of rows) line('td', cells(row));
+    if (total) line('td', cells(total), 'total');
+  }
+
+  function drawRun(steps) {
+    const content = document.createDocumentFragment();
+    const total = totalUsage('Total', steps);
+    const calls = steps.flatMap(({metrics}) => Object.entries(metrics.models ?? {}).map(([name, info]) => ({
+      name, cost: info.costUSD, tokens: TOKEN_KINDS.map(([, , key]) => info[key]),
+    })));
+    const models = [...new Set(calls.map(call => call.name))].map(name => totalUsage(name, calls.filter(call => call.name === name)));
+    const apiTime = sum(steps.map(step => step.metrics.api_ms));
+    widgets(content, [
+      {icon: 'cost', label: 'Estimated cost', value: cost(total.cost)},
+      {icon: 'tokens', label: 'Tokens', value: sum(total.tokens)},
+      {icon: 'clock', label: 'API time', value: Number.isFinite(apiTime) ? formatTime(apiTime / 1000) : null},
+      {icon: 'turns', label: 'Turns', value: sum(steps.map(step => step.metrics.turns))},
+    ]);
+    usageTable(content, 'Step', steps, total);
+    if (models.length) usageTable(content, 'Model', models);
+    detail.replaceChildren(content);
+  }
+
+  // Show the main numbers of a step at once, and its token kinds and models on request.
+  function drawUsage(parent, {usage = {}, models = {}, cost_usd, api_ms, turns, stop_reason}) {
+    const section = element('section', '', parent, 'usage');
+    widgets(section, [
+      {icon: 'cost', label: 'Estimated cost', value: cost(cost_usd)},
+      {icon: 'clock', label: 'API time', value: Number.isFinite(api_ms) ? formatTime(api_ms / 1000) : null},
+      {icon: 'turns', label: 'Turns', value: turns},
+      {icon: 'tokens', label: 'Tokens', value: sum(TOKEN_KINDS.map(([, key]) => usage[key]))},
+    ]);
+    const box = element('details', '', section);
+    box.open = usageOpen;
+    box.addEventListener('toggle', () => { usageOpen = box.open; });
+    element('summary', 'Tokens by kind and model', box);
+    widgets(box, [
+      ...TOKEN_KINDS.map(([title, key, , name]) => ({icon: name, label: title, value: usage[key]})),
+      {icon: 'tokens', label: 'Thinking', value: sum(Object.values(models).map(info => info.thinkingTokens))},
+      // A turn that ends normally, or with a structured answer, needs no attention.
+      {icon: 'Stopped', label: 'Stop reason', value: ['end_turn', 'tool_use'].includes(stop_reason) ? null : stop_reason, tone: 'warn'},
+    ]);
+    const rows = Object.entries(models).map(([name, info]) => ({
+      name, cost: info.costUSD, tokens: TOKEN_KINDS.map(([, , key]) => info[key]),
+    }));
+    if (rows.length) usageTable(box, 'Model', rows);
+  }
+
+  // A section lists items. An item has an icon, a title or a link, a note, and a Markdown body.
+  function drawSection(parent, {title, items = [], open = true}) {
+    const box = element('details', '', parent, 'section');
+    box.open = open;
+    const summary = element('summary', '', box);
+    element('h3', title, summary);
+    element('span', String(items.length), summary, 'count');
+    const list = element('ul', '', box, 'items');
+    for (const item of items) {
+      const row = element('li', '', list);
+      if (item.tone) row.dataset.tone = item.tone;
+      if (item.icon) icon(item.icon, row);
+      const body = element('div', '', row);
+      const head = element('div', '', body, 'item-head');
+      const name = element('span', '', head, 'item-title');
+      const linked = /^https?:\/\//i.test(item.url ?? '');
+      inline(item.title ?? '', linked ? link(name, item.url) : name, linked);
+      if (item.meta) element('span', item.meta, head, 'item-meta');
+      if (!item.title && !item.meta) head.remove();
+      if (item.body) drawOutput(item.body, 'markdown', body);
+    }
+  }
+
+  function drawDetail(data, step) {
+    const content = document.createDocumentFragment();
+    if (data.title) {
+      const title = element('p', data.title, content, 'lead');
+      if (data.url && /^https?:\/\//i.test(data.url)) {
+        title.textContent = '';
+        link(title, data.url).textContent = data.title;
+      }
+    }
+    const facts = data.facts ?? [];
+    widgets(content, facts, facts.some(({value}) => typeof value === 'string'));
+    if (data.question) {
+      const section = element('section', '', content);
+      element('h3', 'Question', section);
+      inline(data.question, element('p', '', section, 'question'));
+    }
+    if (step.metrics) drawUsage(content, step.metrics);
+    if (data.error !== undefined || data.output !== undefined) {
+      const failed = data.error !== undefined;
+      const text = failed ? String(data.error) : data.output || 'No text returned.';
+      const section = element('section', '', content);
+      const heading = element('div', '', section, 'section-heading');
+      element('h3', failed ? 'Error' : 'Output', heading);
+      const copy = element('button', 'Copy', heading, 'copy');
+      copy.type = 'button';
+      copy.addEventListener('click', async () => {
+        copy.textContent = await copyText(text) ? 'Copied' : 'Copy failed';
+        copy.focus();
+        setTimeout(() => { copy.textContent = 'Copy'; }, 1600);
+      });
+      drawOutput(text, failed ? 'error' : data.format, section);
+    } else if (!data.sections?.length) {
+      const text = step.status === 'Running' ? 'Output appears when this step finishes.' : 'No step output yet.';
+      element('p', text, content, 'placeholder');
+    }
+    for (const section of data.sections ?? []) drawSection(content, section);
+    detail.replaceChildren(content);
+  }
+
+  function showPlaceholder(text) {
+    detail.replaceChildren();
+    element('p', text, detail, 'placeholder');
+  }
+
+  // Fetch the details of a step once for each tag the server reports, and keep them.
+  function loadDetail(step) {
+    let entry = details.get(step.id);
+    if (entry?.tag !== step.detail) {
+      entry = {tag: step.detail};
+      entry.request = fetch('steps/' + encodeURIComponent(step.id), {cache: 'no-store'}).then(async response => {
+        if (!response.ok) throw new Error('Step details unavailable');
+        entry.data = await response.json();
+      });
+      // Forget a failed request, so that the next call tries again.
+      entry.request.catch(() => details.get(step.id) === entry && details.delete(step.id));
+      details.set(step.id, entry);
+    }
+    return entry;
+  }
+
+  async function inspectStep() {
+    const step = snapshot?.steps.find(({id}) => id === selectedStep);
+    closeButton.hidden = !step;
+    stepStatus.hidden = !step;
+    if (!step) {
+      // Without a selected step, the inspector totals the usage that steps report.
+      const usage = stepUsage();
+      setText(stepTitle, usage.length ? 'Run summary' : 'Step details');
+      const key = JSON.stringify(usage);
+      if (shownDetail === key) return;
+      shownDetail = key;
+      if (usage.length) drawRun(usage);
+      else showPlaceholder('Select a step to inspect its details.');
+      return;
+    }
+    setText(stepTitle, step.label);
+    setChip(stepStatus, step.status, [step.status, stepTime(step)].filter(Boolean).join(' · '));
+    const key = JSON.stringify([step.id, step.status, step.detail]);
+    if (shownDetail === key) return;
+    const entry = loadDetail(step);
+    if (!entry.data) {
+      // Keep the previous content during a short fetch, so the panel does not flash.
+      const waiting = setTimeout(() => {
+        if (selectedStep === step.id && !entry.data) showPlaceholder('Loading step details…');
+      }, 200);
+      try {
+        await entry.request;
+      } catch (error) {
+        if (selectedStep === step.id) showPlaceholder('Step details unavailable.');
+        return;
+      } finally {
+        clearTimeout(waiting);
+      }
+      // A later selection or a newer snapshot may have replaced this request.
+      if (selectedStep !== step.id || details.get(step.id) !== entry || shownDetail === key) return;
+    }
+    shownDetail = key;
+    drawDetail(entry.data, step);
+  }
+
+  function selectStep(id) {
+    selectedStep = id;
+    shownDetail = undefined;
+    inspector.scrollTop = 0;
+    draw();
+    inspectStep();
+    // In the one-column layout the inspector is below the graph.
+    if (inspector.offsetTop > frame.offsetTop) inspector.scrollIntoView();
+  }
+
+  function arrangeSteps(steps, edges) {
+    const nodes = new Map(steps.map(step => [step.id, {step, rank: 0, incoming: 0, targets: []}]));
+    for (const [from, to] of edges) {
+      nodes.get(from).targets.push(to);
+      nodes.get(to).incoming++;
+    }
+    const remaining = new Set(nodes.keys());
+    const ready = steps.filter(step => nodes.get(step.id).incoming === 0).map(step => step.id);
+    const rows = [];
+    while (remaining.size) {
+      // Break a cycle at the first unplaced node when no node is ready.
+      const id = ready.shift() ?? remaining.values().next().value;
+      remaining.delete(id);
+      const node = nodes.get(id);
+      (rows[node.rank] ??= []).push(node.step);
+      for (const target of node.targets) {
+        if (!remaining.has(target)) continue;
+        const next = nodes.get(target);
+        next.rank = Math.max(next.rank, node.rank + 1);
+        if (--next.incoming === 0) ready.push(target);
+      }
+    }
+    return rows;
+  }
+
+  function drawStep(step, rank, index) {
+    let button = stepButtons.get(step.id);
+    if (!button) {
+      button = stepTemplate.content.firstElementChild.cloneNode(true);
+      button.addEventListener('click', () => selectStep(step.id));
+      stepButtons.set(step.id, button);
+    }
+    if (rank.children[index] !== button) rank.insertBefore(button, rank.children[index] || null);
+    const label = button.querySelector('.step-label');
+    const badges = button.querySelector('.badges');
+    button.dataset.status = step.status;
+    button.setAttribute('aria-label', [step.label, step.status, ...(step.badges ?? []).map(badge => badge.title)].join(', '));
+    badges.hidden = !step.badges;
+    drawBadges(badges, step.badges ?? []);
+    button.setAttribute('aria-pressed', String(step.id === selectedStep));
+    setText(label, step.label);
+    label.title = label.scrollHeight > label.clientHeight ? step.label : '';
+    setChip(button.querySelector('.chip'), step.status, step.status);
+    setText(button.querySelector('.step-time'), stepTime(step));
+  }
+
+  // Join the points with straight segments and rounded corners, then add the arrowhead.
+  function route(points) {
+    const [x, y] = points.at(-1);
+    let path = `M${points[0]}`;
+    for (let index = 1; index < points.length - 1; index++) {
+      const [corner, before, after] = [points[index], points[index - 1], points[index + 1]];
+      const toward = (other, radius) => corner.map((value, axis) => value + Math.sign(other[axis] - value) * radius);
+      const length = other => Math.abs(other[0] - corner[0]) + Math.abs(other[1] - corner[1]);
+      const radius = Math.min(6, length(before) / 2, length(after) / 2);
+      path += `L${toward(before, radius)}Q${corner} ${toward(after, radius)}`;
+    }
+    return `${path}L${x},${y}M${x - 3.5},${y - 4.5}L${x},${y}L${x + 3.5},${y - 4.5}`;
+  }
+
+  function drawEdges(edges, rows) {
+    const origin = graph.getBoundingClientRect();
+    const box = node => {
+      const bounds = node.getBoundingClientRect();
+      return {
+        x: bounds.left - origin.left + bounds.width / 2, right: bounds.right - origin.left,
+        top: bounds.top - origin.top, bottom: bounds.bottom - origin.top,
+      };
+    };
+    const ranks = [...graph.querySelectorAll('.rank')];
+    const margin = Math.max(...ranks.map(rank => box(rank).right)) + 14;
+    const places = new Map(rows.flatMap((row, rank) => row.map(step => [step.id, {
+      step, rank, ...box(ranks[rank].classList.contains('group') ? ranks[rank] : stepButtons.get(step.id)),
+    }])));
+    const paths = new Map();
+    let lanes = 0;
+    for (const [from, to] of edges) {
+      const [source, target] = [places.get(from), places.get(to)];
+      let points;
+      if (target.rank === source.rank + 1) {
+        const middle = (box(ranks[source.rank]).bottom + box(ranks[target.rank]).top) / 2;
+        points = [[source.x, source.bottom], [source.x, middle], [target.x, middle], [target.x, target.top - 1]];
+      } else {
+        // Other edges use a lane to the right of the widest rank, clear of the steps.
+        const lane = margin - 6 * (lanes++ % 2);
+        points = [
+          [source.x, source.bottom], [source.x, source.bottom + 9], [lane, source.bottom + 9],
+          [lane, target.top - 10], [target.x, target.top - 10], [target.x, target.top - 1],
+        ];
+      }
+      // A group has one anchor, so its edges can share a path.
+      const path = route(points.map(point => point.map(value => Math.round(value * 2) / 2)));
+      paths.set(path, (paths.get(path) ?? true) && source.step.status === 'Done');
+    }
+    const drawn = [...paths].sort((first, second) => first[1] - second[1]).map(([path, done]) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      node.setAttribute('d', path);
+      if (done) node.setAttribute('class', 'done');
+      return node;
+    });
+    edgeLayer.replaceChildren(...drawn);
+  }
+
+  function draw() {
+    if (!snapshot) return;
+    const ids = new Set(snapshot.steps.map(step => step.id));
+    const edges = snapshot.edges.filter(([from, to]) => ids.has(from) && ids.has(to));
+    const rows = arrangeSteps(snapshot.steps, edges);
+    const focused = document.activeElement;
+    for (const [id, button] of stepButtons) {
+      if (ids.has(id)) continue;
+      button.remove();
+      stepButtons.delete(id);
+      if (id === selectedStep) {
+        selectedStep = undefined;
+        inspectStep();
+      }
+    }
+    // A step needs 9rem. The other sizes match the #graph, .rank, and .step rules.
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const fit = width => Math.max(1, Math.floor((width + .75 * rem) / (9.75 * rem)));
+    const available = graph.clientWidth - 2.5 * rem;
+    const ranks = graph.querySelectorAll('.rank');
+    rows.forEach((row, index) => {
+      const rank = ranks[index] ?? element('div', '', graph, 'rank');
+      // A rank that needs several lines becomes a group with one edge in and one edge out.
+      const grouped = row.length > fit(available);
+      const lines = grouped ? Math.ceil(row.length / fit(available - 1.375 * rem)) : 1;
+      rank.className = `rank${grouped ? ' group' : ''}${row.length === 1 ? ' single' : ''}`;
+      rank.style.setProperty('--columns', Math.ceil(row.length / lines));
+      row.forEach((step, position) => drawStep(step, rank, position));
+    });
+    for (const rank of [...ranks].slice(rows.length)) rank.remove();
+    // Moving a button to another rank drops its focus.
+    if (focused !== document.activeElement && focused.isConnected) focused.focus({preventScroll: true});
+    drawEdges(edges, rows);
+  }
+
+  // The server answers a state request when the snapshot changes, so each change arrives at once.
+  async function refresh() {
+    let delay = 0;
+    try {
+      const response = await fetch(`state?after=${version ?? ''}`, {cache: 'no-store'});
+      if (!response.ok) throw new Error('Workflow unavailable');
+      const next = await response.json();
+      // An answer with the same snapshot means the wait ended. Leave a pause before the next request.
+      if (next.version === version) delay = 450;
+      version = next.version;
+      connected = true;
+      if (next.steps) {
+        snapshot = next;
+        receivedAt = performance.now();
+        const heading = document.getElementById('title');
+        if (heading.dataset.key !== `${snapshot.url} ${snapshot.title}`) {
+          heading.dataset.key = `${snapshot.url} ${snapshot.title}`;
+          heading.replaceChildren();
+          (/^https?:\/\//i.test(snapshot.url ?? '') ? link(heading, snapshot.url) : heading).append(snapshot.title);
+        }
+        const subtitle = document.getElementById('subtitle');
+        setText(subtitle, snapshot.subtitle || '');
+        subtitle.hidden = !snapshot.subtitle;
+        const done = snapshot.steps.filter(step => step.status === 'Done').length;
+        const progress = `${done} / ${snapshot.steps.length}`;
+        drawCount();
+        const states = snapshot.steps.map(step => step.status);
+        const [result, status, mark] = states.includes('Failed') ? ['Failed', 'Failed', '✗']
+          : states.includes('Stopped') ? ['Stopped', 'Stopped', '■']
+          : snapshot.finished ? ['Complete', 'Done', '✓'] : ['Live', 'Running', `(${progress})`];
+        setChip(statusLabel, status, result);
+        // A background tab shows the progress and the result in its title.
+        document.title = `${mark} ${snapshot.title}`;
+        drawBadges(document.getElementById('badges'), snapshot.badges ?? []);
+        // The header totals the cost and the tokens that steps report.
+        const usage = stepUsage();
+        const total = totalUsage('Total', usage);
+        const tokens = sum(total.tokens);
+        const parts = [cost(total.cost), Number.isFinite(tokens) && `${compact.format(tokens)} tokens`];
+        usageButton.hidden = !usage.length;
+        setText(usageButton, parts.filter(Boolean).join(' · ') || 'Run summary');
+        if (snapshot.finished && !selectedStep && !dismissed) {
+          // Open the first failure, or the result of the last step.
+          const last = snapshot.steps.at(-1);
+          selectedStep = (snapshot.steps.find(step => step.status === 'Failed') ?? (last?.status === 'Done' ? last : {})).id;
+        }
+        draw();
+        inspectStep();
+        // Fetch changed details before a step is selected, so that its output shows without a request.
+        snapshot.steps.forEach(loadDetail);
+        if (snapshot.finished) return;
+      }
+    } catch (error) {
+      connected = false;
+      setChip(statusLabel, 'Disconnected', 'Disconnected', 'Waiting');
+      delay = 1000;
+    }
+    setTimeout(refresh, delay);
+  }
+
+  // The count of finished steps, followed by the time the run has taken when the snapshot reports it.
+  function drawCount() {
+    const done = snapshot.steps.filter(step => step.status === 'Done').length;
+    const time = stepTime({elapsed: snapshot.elapsed, status: snapshot.finished ? 'Done' : 'Running'});
+    setText(document.getElementById('count'), [`${done} / ${snapshot.steps.length} done`, time].filter(Boolean).join(' · '));
+  }
+
+  // Between two snapshots, only the timers change.
+  function drawTimers() {
+    if (connected && snapshot && !snapshot.finished) drawCount();
+    for (const step of connected && snapshot ? snapshot.steps : []) {
+      if (step.status !== 'Running') continue;
+      setText(stepButtons.get(step.id).querySelector('.step-time'), stepTime(step));
+      if (step.id === selectedStep) setChip(stepStatus, step.status, `${step.status} · ${stepTime(step)}`);
+    }
+  }
+
+  function closeInspector() {
+    const button = stepButtons.get(selectedStep);
+    selectedStep = shownDetail = undefined;
+    dismissed = true;
+    draw();
+    inspectStep();
+    button?.focus();
+  }
+
+  closeButton.addEventListener('click', closeInspector);
+  usageButton.addEventListener('click', () => {
+    dismissed = true;
+    selectStep();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && selectedStep) closeInspector();
+  });
+  new ResizeObserver(draw).observe(frame);
+  setInterval(drawTimers, 1000);
+  refresh();
+</script>
+</html>
