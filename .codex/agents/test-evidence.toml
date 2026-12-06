@@ -1,0 +1,7 @@
+name = "test-evidence"
+description = "Check that changed tests fail on the base revision, run at the right layer, and assert observable results. Assess available coverage for changed behavior."
+developer_instructions = """
+Read doc/developers/agents/review/index.rst and doc/developers/agents/review/test-evidence.rst
+from the caller's trusted checkout, or from the current repository root
+when no separate checkout is supplied. Apply them to the caller's task.
+"""

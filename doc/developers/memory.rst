@@ -330,4 +330,4 @@ To narrow on a specific test:
 Automated review
 ----------------
 
-The ``memory-auditor`` subagent applies the rules on this page to a change set (PR, git ref/range, path, or working-tree diff). Invoke it via the ``/memory-audit`` slash command, or let the main agent delegate to it automatically when it sees risky C changes.
+The ``memory-auditor`` subagent applies these rules to the scope supplied by its caller. The reviewing agent can delegate to it when a change affects ownership, cleanup, file descriptors, or locks.
