@@ -15,6 +15,7 @@
    :maxdepth: 2
    :caption: Developers
 
+   developers/philosophy
    developers/build
    developers/contributing
    developers/style

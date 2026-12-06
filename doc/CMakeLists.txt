@@ -102,6 +102,7 @@ set(doc_srcs
 	${CMAKE_CURRENT_SOURCE_DIR}/usage/explanation/rule-evaluation.rst
 	${CMAKE_CURRENT_SOURCE_DIR}/usage/explanation/hooks.rst
 	${CMAKE_CURRENT_SOURCE_DIR}/usage/explanation/lifecycle.rst
+	${CMAKE_CURRENT_SOURCE_DIR}/developers/philosophy.rst
 	${CMAKE_CURRENT_SOURCE_DIR}/developers/build.rst
 	${CMAKE_CURRENT_SOURCE_DIR}/developers/contributing.rst
 	${CMAKE_CURRENT_SOURCE_DIR}/developers/generation.rst
