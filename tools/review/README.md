@@ -1,6 +1,6 @@
 # Review tools
 
-Use `review-pr` for a GitHub pull request or [review](commits/README.md) to submit your own comments on commits or rendered documentation. The commands in this directory are extensionless launchers. The shared canvas implementation and its HTML live in `canvas/`.
+Use `review-pr` for a GitHub pull request, `review-html` for automated feedback on rendered pages, or [review](commits/README.md) to submit your own comments on commits or rendered documentation. The commands in this directory are extensionless launchers. The shared canvas implementation and its HTML live in `canvas/`.
 
 ## Review a GitHub pull request locally
 
