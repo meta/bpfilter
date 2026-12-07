@@ -445,7 +445,6 @@ static void apply_set_delta_updates_derived_state(void **state)
 
     const struct bf_set *matcher_set = NULL;
     uint16_t port = htons(80);
-    uint8_t nexthdr = IPPROTO_TCP;
 
     (void)state;
 
@@ -461,8 +460,6 @@ static void apply_set_delta_updates_derived_state(void **state)
     rule->log_rate_ns = 1;
 
     assert_ok(bft_rule_add_named_set_matcher(rule, matcher_set, false));
-    assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
-                                  &nexthdr, sizeof(nexthdr), false));
     assert_ok(bf_list_add_tail(&rules, rule));
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT,
@@ -472,9 +469,8 @@ static void apply_set_delta_updates_derived_state(void **state)
 
     assert_ok(bf_chain_apply_set_delta(chain, "set", delta_set, NULL));
     assert_false(rule->disabled);
-    assert_int_equal(
-        chain->flags,
-        BF_FLAGS(BF_CHAIN_LOG, BF_CHAIN_LOG_RATELIMIT, BF_CHAIN_STORE_NEXTHDR));
+    assert_int_equal(chain->flags,
+                     BF_FLAGS(BF_CHAIN_LOG, BF_CHAIN_LOG_RATELIMIT));
 
     assert_ok(bf_chain_apply_set_delta(chain, "set", NULL, delta_set));
     assert_true(rule->disabled);

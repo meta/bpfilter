@@ -29,6 +29,7 @@ ${BFCLI} ruleset set --dry-run --from-str "chain xdp BF_HOOK_XDP ACCEPT rule (ip
     192.168.1.3, 192.168.1.4
 } counter DROP"
 ${BFCLI} ruleset set --dry-run --from-str "chain xdp BF_HOOK_XDP ACCEPT rule (ip4.proto, ip6.nexthdr) in {6, 40; 40, 6} counter DROP"
+${BFCLI} ruleset set --dry-run --from-str "chain xdp BF_HOOK_XDP ACCEPT rule (ip6.nexthdr) in {hop; tcp} counter DROP"
 ${BFCLI} ruleset set --dry-run --from-str "chain xdp BF_HOOK_XDP ACCEPT rule (ip6.saddr, ip6.daddr) in {
     ::1, ::2;
     ::3, ::4

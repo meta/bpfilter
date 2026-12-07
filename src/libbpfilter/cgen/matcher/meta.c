@@ -136,6 +136,8 @@ int bf_matcher_generate_meta(struct bf_codegen *program,
         return bf_cmp_value(program, matcher, &be_val, 2, BPF_REG_7);
     }
     case BF_MATCHER_META_L4_PROTO:
+        EMIT_FIXUP_JMP_NEXT_RULE(
+            program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, BF_L4_PROTO_UNKNOWN, 0));
         return bf_cmp_value(program, matcher, bf_matcher_payload(matcher), 1,
                             BPF_REG_8);
     case BF_MATCHER_META_PROBABILITY:

@@ -8,7 +8,6 @@
 #include <linux/bpf.h>
 #include <linux/bpf_common.h>
 #include <linux/in.h> // NOLINT
-#include <linux/ipv6.h>
 
 #include <assert.h>
 #include <errno.h>
@@ -44,13 +43,6 @@
  * 3. Comparison:  A `bf_cmp_*` function compares the value in the
  *    specified register against the matcher's reference payload.
  */
-
-#define BF_IPV6_EH_HOPOPTS(x) ((unsigned int)(x) << 0U)
-#define BF_IPV6_EH_ROUTING(x) ((unsigned int)(x) << 1U)
-#define BF_IPV6_EH_FRAGMENT(x) ((unsigned int)(x) << 2U)
-#define BF_IPV6_EH_AH(x) ((unsigned int)(x) << 3U)
-#define BF_IPV6_EH_DSTOPTS(x) ((unsigned int)(x) << 4U)
-#define BF_IPV6_EH_MH(x) ((unsigned int)(x) << 5U)
 
 /**
  * @brief Load a packet field from the header into the specified register.
@@ -227,51 +219,6 @@ _bf_matcher_pkt_generate_tcp_flags(struct bf_codegen *program,
     }
 }
 
-static int
-_bf_matcher_pkt_generate_ip6_nexthdr(struct bf_codegen *program,
-                                     const struct bf_matcher *matcher)
-{
-    const uint8_t ehdr = *(uint8_t *)bf_matcher_payload(matcher);
-    uint8_t eh_mask;
-    uint8_t jmp_op;
-
-    jmp_op = bf_cmp_get_jmp_ins(matcher);
-
-    switch (ehdr) {
-    case IPPROTO_HOPOPTS:
-    case IPPROTO_ROUTING:
-    case IPPROTO_DSTOPTS:
-    case IPPROTO_FRAGMENT:
-    case IPPROTO_AH:
-    case IPPROTO_MH:
-        eh_mask = (BF_IPV6_EH_HOPOPTS(ehdr == IPPROTO_HOPOPTS) |
-                   BF_IPV6_EH_ROUTING(ehdr == IPPROTO_ROUTING) |
-                   BF_IPV6_EH_FRAGMENT(ehdr == IPPROTO_FRAGMENT) |
-                   BF_IPV6_EH_AH(ehdr == IPPROTO_AH) |
-                   BF_IPV6_EH_DSTOPTS(ehdr == IPPROTO_DSTOPTS) |
-                   BF_IPV6_EH_MH(ehdr == IPPROTO_MH));
-        EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_10,
-                                  BF_PROG_CTX_OFF(ipv6_eh)));
-        EMIT(program, BPF_ALU64_IMM(BPF_AND, BPF_REG_1, eh_mask));
-
-        /* Extension header check: after AND with eh_mask, a non-zero
-         * result means the header is present. For EQ (jmp_op=JNE),
-         * we want to skip if zero (not present), so we use the
-         * *opposite* opcode here. */
-        EMIT_FIXUP_JMP_NEXT_RULE(
-            program, BPF_JMP_IMM(jmp_op == BPF_JNE ? BPF_JEQ : BPF_JNE,
-                                 BPF_REG_1, 0, 0));
-        break;
-    default:
-        /* check l4 protocols using `BPF_REG_8` */
-        EMIT_FIXUP_JMP_NEXT_RULE(program,
-                                 BPF_JMP_IMM(jmp_op, BPF_REG_8, ehdr, 0));
-        break;
-    }
-
-    return 0;
-}
-
 static int _bf_matcher_pkt_generate_ip4_dscp(struct bf_codegen *program,
                                              const struct bf_matcher *matcher,
                                              const struct bf_matcher_meta *meta)
@@ -411,6 +358,7 @@ int bf_packet_gen_inline_matcher(struct bf_codegen *program,
     case BF_MATCHER_IP4_PROTO:
     case BF_MATCHER_IP6_SADDR:
     case BF_MATCHER_IP6_DADDR:
+    case BF_MATCHER_IP6_NEXTHDR:
     case BF_MATCHER_ICMP_TYPE:
     case BF_MATCHER_ICMP_CODE:
     case BF_MATCHER_ICMPV6_TYPE:
@@ -430,8 +378,6 @@ int bf_packet_gen_inline_matcher(struct bf_codegen *program,
         return _bf_matcher_pkt_generate_port(program, matcher, meta);
     case BF_MATCHER_TCP_FLAGS:
         return _bf_matcher_pkt_generate_tcp_flags(program, matcher, meta);
-    case BF_MATCHER_IP6_NEXTHDR:
-        return _bf_matcher_pkt_generate_ip6_nexthdr(program, matcher);
     case BF_MATCHER_IP6_DSCP:
         return _bf_matcher_pkt_generate_ip6_dscp(program, matcher, meta);
     case BF_MATCHER_SET:

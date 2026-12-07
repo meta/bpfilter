@@ -48,7 +48,7 @@ Meta
       - ``meta.l4_proto``
       - ``eq``
       - ``$PROTOCOL``
-      - ``$PROTOCOL`` must be a transport layer protocol name (e.g. "ICMP", case insensitive), or a valid decimal or hexadecimal `internet protocol number`_.
+      - ``$PROTOCOL`` must be a transport layer protocol name (e.g. "ICMP", case insensitive), or a valid decimal or hexadecimal `internet protocol number`_. For IPv6, the matcher uses the protocol found after walking the extension headers. A later fragment can identify the protocol directly in its Fragment header. When that field names another extension, the matcher skips the fragment, including for a negated comparison.
     * - :rspan:`2` Source port
       - :rspan:`2` ``meta.sport``
       - ``eq``
@@ -194,11 +194,13 @@ IPv6
       - ``$ADDR/$MASK``
     * - ``in``
       - ``{$ADDR/$MASK[;...]}``
-    * - Next header
-      - ``ip6.nexthdr``
+    * - :rspan:`1` IPv6 base header's Next Header field
+      - :rspan:`1` ``ip6.nexthdr``
       - ``eq``
       - ``$NEXT_HEADER``
-      - ``$NEXT_HEADER`` is a transport layer protocol name (e.g. "ICMP", case insensitive), an IPv6 extension header name, or a valid decimal or hexadecimal `internet protocol number`_.
+      - :rspan:`1` ``$NEXT_HEADER`` is a transport layer protocol name (e.g. "ICMP", case insensitive), an IPv6 extension header name, or a valid decimal or hexadecimal `internet protocol number`_. Use ``meta.l4_proto`` to match a transport protocol after extension headers.
+    * - ``in``
+      - ``{$NEXT_HEADER[;...]}``
     * - DSCP
       - ``ip6.dscp``
       - ``eq``

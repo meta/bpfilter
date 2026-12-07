@@ -159,7 +159,6 @@ static int _bf_rule_has_incompatible_matchers(const struct bf_chain *chain,
 static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
 {
     const uint8_t tuple = BF_FLAG(BF_LOG_OPT_5_TUPLE);
-    bool uses_nexthdr = false;
     int r;
 
     assert(rule);
@@ -194,9 +193,6 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
     bf_list_foreach (&rule->matchers, matcher_node) {
         struct bf_matcher *matcher = bf_list_node_get_data(matcher_node);
         const struct bf_matcher_meta *meta;
-
-        if (bf_matcher_get_type(matcher) == BF_MATCHER_IP6_NEXTHDR)
-            uses_nexthdr = true;
 
         // Ensure the matcher is compatible with the chain's hook.
         meta = bf_matcher_get_meta(bf_matcher_get_type(matcher));
@@ -260,9 +256,6 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
 
     if (rule->log && rule->log_rate_ns && !rule->disabled)
         chain->flags |= BF_FLAG(BF_CHAIN_LOG_RATELIMIT);
-
-    if (uses_nexthdr && !rule->disabled)
-        chain->flags |= BF_FLAG(BF_CHAIN_STORE_NEXTHDR);
 
     return 0;
 }

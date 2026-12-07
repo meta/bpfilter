@@ -12,6 +12,9 @@
 /** Maximum number of IPv6 extension headers the parsers can walk. */
 #define BF_IPV6_EXT_MAX_CHAIN 12
 
+/** Value outside the protocol byte range when the L4 type is unknown. */
+#define BF_L4_PROTO_UNKNOWN 256
+
 /**
  * @file runtime.h
  *
@@ -145,9 +148,6 @@ struct bf_runtime
 
     /** Total size of the packet, or 0 for non-packet flavors. */
     __u64 pkt_size;
-
-    /** IPv6 extension header mask */
-    __u8 ipv6_eh;
 
     __u8 l2_size;
     __u8 l3_size;
