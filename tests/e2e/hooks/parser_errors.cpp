@@ -183,13 +183,108 @@ static void mobility_header_is_terminal(void **state)
         });
 }
 
+static void ipv6_payload_length(void **state)
+{
+    (void)state;
+
+    const auto eth = bft::Ethernet {};
+    const auto empty = eth / bft::IPv6 {.payload_len = 0};
+    const bft::IPv6HopByHop jumbo {.jumbo_payload_len = 65536};
+    auto padded =
+        eth / bft::IPv6 {} / bft::IPv6DstOpts {.hdr_ext_len = 1} / bft::TCP {};
+    auto short_extension =
+        eth / bft::IPv6 {} / bft::IPv6DstOpts {.hdr_ext_len = 1};
+    padded.len += 8;
+    short_extension.len -= 8;
+
+    bft::assert_prog_run(
+        kPacketHooks,
+        bf::Chain("ipv6_payload_length", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+            << bf::Rule(BF_VERDICT_ACCEPT,
+                        {bf::Matcher(BF_MATCHER_TCP_DPORT, BF_MATCHER_EQ,
+                                     bft_port_be(bft::TCP::kDefaultDport))},
+                        bf_counter()),
+        {
+            {padded, BF_VERDICT_ACCEPT, {{0, 1}}},
+            {short_extension, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {eth / bft::IPv6 {.payload_len = 8} /
+                 bft::IPv6DstOpts {.hdr_ext_len = 1},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+            {eth / bft::IPv6 {.payload_len = 19} / bft::TCP {},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+            {eth / bft::IPv6 {.payload_len = 16} /
+                 bft::IPv6Fragment {.more = true} / bft::IPv6DstOpts {} /
+                 bft::TCP {},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+            {empty, BF_VERDICT_ACCEPT, {{bft::CounterType::Policy, 1}}},
+            {empty / bft::TCP {}, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {empty / bft::IPv6HopByHop {} / bft::TCP {},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+            {empty / bft::IPv6HopByHop {.jumbo_payload_len = 28} / bft::TCP {},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+            {empty / jumbo / bft::TCP {}, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {eth / bft::IPv6 {} / jumbo / bft::TCP {},
+             BF_VERDICT_ACCEPT,
+             {{0, 1}}},
+            {empty / bft::IPv6HopByHop {} / bft::IPv6Fragment {.offset = 1} /
+                 bft::TCP {},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+        });
+}
+
+static void ipv4_total_length(void **state)
+{
+    (void)state;
+
+    const auto eth = bft::Ethernet {};
+    auto padded = eth / bft::IPv4 {} / bft::TCP {};
+    padded.len += 8;
+
+    bft::assert_prog_run(
+        kPacketHooks,
+        bf::Chain("ipv4_total_length", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+            << bf::Rule(BF_VERDICT_ACCEPT,
+                        {bf::Matcher(BF_MATCHER_TCP_DPORT, BF_MATCHER_EQ,
+                                     bft_port_be(bft::TCP::kDefaultDport))},
+                        bf_counter()),
+        {
+            {padded, BF_VERDICT_ACCEPT, {{0, 1}}},
+            {eth / bft::IPv4 {.tot_len = 19},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+            {eth / bft::IPv4 {.ihl = 6, .tot_len = 20} / bft::IPv4 {},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+            {eth / bft::IPv4 {.tot_len = 39} / bft::TCP {},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+            {eth /
+                 bft::IPv4 {.tot_len = 28,
+                            .frag_off = bft::IPv4::kMoreFragments} /
+                 bft::TCP {},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+            {eth / bft::IPv4 {.tot_len = 0} / bft::TCP {},
+             BF_VERDICT_DROP,
+             {{bft::Error, 1}}},
+        });
+}
+
 int main()
 {
     const CMUnitTest tests[] = {
         cmocka_unit_test(drop_unreadable_headers),
         cmocka_unit_test(ipv6_extension_chain),
         cmocka_unit_test(skip_transport_header_on_later_fragments),
-        cmocka_unit_test(mobility_header_is_terminal)};
+        cmocka_unit_test(mobility_header_is_terminal),
+        cmocka_unit_test(ipv6_payload_length),
+        cmocka_unit_test(ipv4_total_length)};
 
     return cmocka_run_group_tests(tests, bft_e2e_setup, bft_e2e_teardown);
 }

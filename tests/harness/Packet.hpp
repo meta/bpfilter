@@ -141,6 +141,8 @@ struct IPv6
  */
 struct IPv6HopByHop
 {
+    std::optional<uint32_t> jumbo_payload_len = std::nullopt;
+
     static constexpr uint8_t ip_proto = 0; // IPPROTO_HOPOPTS
 
     [[nodiscard]] static size_t size();
@@ -148,13 +150,16 @@ struct IPv6HopByHop
 };
 
 /**
- * @brief IPv6 Destination Options header, padded to 8 bytes.
+ * @brief IPv6 Destination Options header padded to its configured length.
  */
 struct IPv6DstOpts
 {
     static constexpr uint8_t ip_proto = 60; // IPPROTO_DSTOPTS
 
-    [[nodiscard]] static size_t size();
+    /// Header length in eight-byte units, excluding the first unit.
+    uint8_t hdr_ext_len = 0;
+
+    [[nodiscard]] size_t size() const;
     [[nodiscard]] size_t write(uint8_t *buf, uint8_t proto) const;
 };
 

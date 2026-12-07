@@ -19,7 +19,9 @@
 
 #include <endian.h>
 #include <stddef.h>
+#include <stdint.h>
 
+#include <bpfilter/btf.h>
 #include <bpfilter/ctx.h>
 #include <bpfilter/elfstub.h>
 #include <bpfilter/flavor.h>
@@ -38,6 +40,7 @@
               IPPROTO_AH, IPPROTO_DSTOPTS))
 
 #define _BF_IPV4_FRAG_OFFSET_MASK 0x1fffU
+#define _BF_IPV4_MORE_FRAGMENTS 0x2000U
 
 /**
  * @brief Emit a conditional parser error exit.
@@ -75,6 +78,54 @@ static int bf_stub_drop_error_unless(struct bf_codegen *program,
 
     EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
     EMIT(program, BPF_EXIT_INSN());
+
+    return 0;
+}
+
+static int _bf_stub_require_ip_offload(struct bf_codegen *program)
+{
+    if (program->flavor == BF_FLAVOR_XDP) {
+        int offset;
+
+        // The kernel sets net_device.xdp_prog only for generic XDP.
+        EMIT(program,
+             BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_10, BF_PROG_CTX_OFF(arg)));
+        EMIT_KFUNC_CALL(program, "bpf_cast_to_kern_ctx");
+        if ((offset = bf_btf_get_field_off("xdp_buff", "rxq")) < 0)
+            return offset;
+        EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_0, offset));
+        if ((offset = bf_btf_get_field_off("xdp_rxq_info", "dev")) < 0)
+            return offset;
+        EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_1, offset));
+        if ((offset = bf_btf_get_field_off("net_device", "xdp_prog")) < 0)
+            return offset;
+        EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_1, offset));
+
+        return bf_stub_drop_error_unless(program,
+                                         BPF_JMP_IMM(BPF_JNE, BPF_REG_1, 0, 0),
+                                         "zero IP length in driver-mode XDP");
+    }
+
+    // TC and cgroup skb expose gso_size directly in the BPF context.
+    if (program->flavor != BF_FLAVOR_TC &&
+        program->flavor != BF_FLAVOR_CGROUP_SKB)
+        return 0;
+
+    EMIT(program,
+         BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_10, BF_PROG_CTX_OFF(arg)));
+    EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_1, BPF_REG_1,
+                              offsetof(struct __sk_buff, gso_size)));
+
+    return bf_stub_drop_error_unless(
+        program, BPF_JMP_IMM(BPF_JNE, BPF_REG_1, 0, 0),
+        "packet with zero IP length lacks GSO metadata");
+}
+
+static int _bf_stub_dynptr_size(struct bf_codegen *program)
+{
+    EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
+    EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(dynptr)));
+    EMIT_KFUNC_CALL(program, "bpf_dynptr_size");
 
     return 0;
 }
@@ -270,17 +321,111 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
                                     htobe16(_BF_IPV4_FRAG_OFFSET_MASK)));
         EMIT(program, BPF_STX_MEM(BPF_H, BPF_REG_10, BPF_REG_1,
                                   BF_PROG_CTX_OFF(frag_offset)));
+
+        EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_4, BPF_REG_0,
+                                  offsetof(struct iphdr, tot_len)));
+        EMIT(program, BPF_ENDIAN(BPF_TO_BE, BPF_REG_4, 16));
+        EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_4, BPF_REG_2));
+        {
+            _clean_bf_jmpctx_ struct bf_jmpctx nonzero = bf_jmpctx_get(
+                program, BPF_JMP_REG(BPF_JNE, BPF_REG_4, BPF_REG_2, 0));
+
+            EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_3, BPF_REG_0,
+                                      offsetof(struct iphdr, frag_off)));
+            EMIT(program, BPF_ALU32_IMM(BPF_AND, BPF_REG_3,
+                                        htobe16(_BF_IPV4_FRAG_OFFSET_MASK |
+                                                _BF_IPV4_MORE_FRAGMENTS)));
+            r = bf_stub_drop_error_unless(
+                program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_3, 0, 0),
+                "IPv4 Total Length is zero on a fragment");
+            if (r)
+                return r;
+
+            r = _bf_stub_require_ip_offload(program);
+            if (r)
+                return r;
+            r = _bf_stub_dynptr_size(program);
+            if (r)
+                return r;
+
+            EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
+                                      BF_PROG_CTX_OFF(l3_offset)));
+            EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_2, UINT16_MAX));
+            r = bf_stub_drop_error_unless(
+                program, BPF_JMP_REG(BPF_JGT, BPF_REG_0, BPF_REG_2, 0),
+                "IPv4 Total Length is zero on a short packet");
+            if (r)
+                return r;
+
+            EMIT(program, BPF_MOV32_REG(BPF_REG_4, BPF_REG_0));
+        }
+
+        EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_1, BPF_REG_10,
+                                  BF_PROG_CTX_OFF(l4_offset)));
+        r = bf_stub_drop_error_unless(
+            program, BPF_JMP_REG(BPF_JGE, BPF_REG_4, BPF_REG_1, 0),
+            "IPv4 header exceeds Total Length");
+        if (r)
+            return r;
+        EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_4,
+                                  BF_PROG_CTX_OFF(ip_payload_end)));
     }
 
     {
         // IPv6
-        struct bf_jmpctx tcpjmp, udpjmp, noehjmp, ehjmp;
+        struct bf_jmpctx tcpjmp, udpjmp, noehjmp;
         struct bpf_insn ld64[2] = {BPF_LD_IMM64(BPF_REG_2, _BF_LOW_EH_BITMASK)};
         _clean_bf_jmpctx_ struct bf_jmpctx _ = bf_jmpctx_get(
             program, BPF_JMP_IMM(BPF_JNE, BPF_REG_7, htobe16(ETH_P_IPV6), 0));
 
         EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_8, BPF_REG_0,
                                   offsetof(struct ipv6hdr, nexthdr)));
+
+        EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
+                                  BF_PROG_CTX_OFF(l3_offset)));
+        EMIT(program,
+             BPF_ALU64_IMM(BPF_ADD, BPF_REG_2, sizeof(struct ipv6hdr)));
+        EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2,
+                                  BF_PROG_CTX_OFF(l4_offset)));
+        EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_3, BPF_REG_0,
+                                  offsetof(struct ipv6hdr, payload_len)));
+        EMIT(program, BPF_ENDIAN(BPF_TO_BE, BPF_REG_3, 16));
+        EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_2, BPF_REG_3));
+
+        // A zero length may indicate a jumbogram or a BIG TCP packet.
+        {
+            _clean_bf_jmpctx_ struct bf_jmpctx nonzero =
+                bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JNE, BPF_REG_3, 0, 0));
+            _clean_bf_jmpctx_ struct bf_jmpctx empty = bf_jmpctx_get(
+                program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, IPPROTO_NONE, 0));
+
+            {
+                // The IPv6 stub validates the Jumbo Payload option separately.
+                _clean_bf_jmpctx_ struct bf_jmpctx hop =
+                    bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8,
+                                                       IPPROTO_HOPOPTS, 0));
+
+                r = _bf_stub_require_ip_offload(program);
+                if (r)
+                    return r;
+            }
+
+            r = _bf_stub_dynptr_size(program);
+            if (r)
+                return r;
+
+            EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
+                                      BF_PROG_CTX_OFF(l4_offset)));
+            EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_2, UINT16_MAX));
+            r = bf_stub_drop_error_unless(
+                program, BPF_JMP_REG(BPF_JGT, BPF_REG_0, BPF_REG_2, 0),
+                "IPv6 Payload Length is zero on a short packet");
+            if (r)
+                return r;
+            EMIT(program, BPF_MOV32_REG(BPF_REG_2, BPF_REG_0));
+        }
+        EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2,
+                                  BF_PROG_CTX_OFF(ip_payload_end)));
 
         /* Fast path for TCP and UDP: quickly recognize the most used protocol
          * to process them as fast as possible. */
@@ -324,22 +469,9 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 
         EMIT(program, BPF_MOV64_REG(BPF_REG_8, BPF_REG_0));
 
-        ehjmp = bf_jmpctx_get(program, BPF_JMP_A(0));
-
-        // If no EH found, all the jmp will end up here
         bf_jmpctx_cleanup(&tcpjmp);
         bf_jmpctx_cleanup(&udpjmp);
         bf_jmpctx_cleanup(&noehjmp);
-
-        // Process IPv6 header, no EH (BPF_REG_8 already contains nexthdr)
-        EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
-                                  BF_PROG_CTX_OFF(l3_offset)));
-        EMIT(program,
-             BPF_ALU64_IMM(BPF_ADD, BPF_REG_2, sizeof(struct ipv6hdr)));
-        EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2,
-                                  BF_PROG_CTX_OFF(l4_offset)));
-
-        bf_jmpctx_cleanup(&ehjmp);
     }
 
     return 0;
@@ -381,11 +513,21 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
     EMIT(program, BPF_ST_MEM(BPF_DW, BPF_REG_10, BF_PROG_CTX_OFF(l4_hdr), 0));
     no_header = bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_4, 0, 0));
 
+    EMIT(program,
+         BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10, BF_PROG_CTX_OFF(l4_offset)));
+    EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_2));
+    EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_1, BPF_REG_4));
+    EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_3, BPF_REG_10,
+                              BF_PROG_CTX_OFF(ip_payload_end)));
+    r = bf_stub_drop_error_unless(program,
+                                  BPF_JMP_REG(BPF_JLE, BPF_REG_1, BPF_REG_3, 0),
+                                  "L4 header exceeds the declared IP length");
+    if (r)
+        return r;
+
     // Call bpf_dynptr_slice()
     EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
     EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(dynptr)));
-    EMIT(program,
-         BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10, BF_PROG_CTX_OFF(l4_offset)));
     EMIT(program, BPF_MOV64_REG(BPF_REG_3, BPF_REG_10));
     EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_3, BF_PROG_CTX_OFF(l4)));
     EMIT_KFUNC_CALL(program, "bpf_dynptr_slice");

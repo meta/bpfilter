@@ -168,6 +168,8 @@ bf_add_e2e_shell_test(e2e hooks/cgroup_sock_addr_connect6.sh ROOT)
 bf_add_e2e_shell_test(e2e hooks/cgroup_sock_addr_dual_stack.sh ROOT)
 bf_add_e2e_shell_test(e2e hooks/cgroup_sock_addr_sendmsg4.sh ROOT)
 bf_add_e2e_shell_test(e2e hooks/cgroup_sock_addr_sendmsg6.sh ROOT)
+bf_add_e2e_shell_test(e2e hooks/ipv6_big_tcp.sh ROOT)
+bf_add_e2e_shell_test(e2e hooks/ipv6_jumbogram.sh ROOT)
 
 bf_add_e2e_shell_test(e2e rulesets/rulesets.sh ROOT)
 

@@ -32,6 +32,11 @@ It drops and counts frames with a truncated VLAN tag or more than 16 tags.
 bpfilter parses up to 12 supported IPv6 extension headers per packet.
 Hop-by-Hop Options must immediately follow the IPv6 header.
 bpfilter drops and counts packets that exceed the limit or announce Hop-by-Hop Options later in the chain.
+IPv6 extension and transport headers must fit within the Payload Length and the packet buffer.
+IPv6 jumbograms must have a valid Jumbo Payload option in the initial Hop-by-Hop header and cannot contain a Fragment header.
+With zero Payload Length, skb hooks can use packet bounds for direct TCP aggregates with more than 65,535 bytes of IPv6 payload.
+IPv4 and transport headers must fit within IPv4 Total Length.
+With zero Total Length, skb hooks can use packet bounds for unfragmented TCP aggregates with more than 65,535 bytes at the IP layer.
 
 If you want to print all your chains at once, use ``sudo bfcli ruleset get``. Both commands accept ``--no-set-content``, which helps when large sets make the output unreadable.
 

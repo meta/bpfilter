@@ -154,22 +154,35 @@ size_t IPv6HopByHop::size()
 
 size_t IPv6HopByHop::write(uint8_t *buf, uint8_t proto) const
 {
-    // Hdr Ext Len 0 (8 bytes), then a PadN option with 4 bytes of padding
-    const std::array<uint8_t, kIPv6ExtHdrLen> hdr = {proto, 0, IPV6_TLV_PADN,
-                                                     4};
+    // Hdr Ext Len 0 (8 bytes), then PadN or a Jumbo Payload option.
+    std::array<uint8_t, kIPv6ExtHdrLen> hdr = {proto, 0, IPV6_TLV_PADN, 4};
+
+    if (jumbo_payload_len) {
+        const uint32_t len_be = htonl(*jumbo_payload_len);
+
+        hdr[2] = IPV6_TLV_JUMBO;
+        hdr[3] = sizeof(len_be);
+        std::memcpy(hdr.data() + 4, &len_be, sizeof(len_be));
+    }
 
     std::memcpy(buf, hdr.data(), hdr.size());
     return hdr.size();
 }
 
-size_t IPv6DstOpts::size()
+size_t IPv6DstOpts::size() const
 {
-    return IPv6HopByHop::size();
+    return (hdr_ext_len + 1U) * kIPv6ExtHdrLen;
 }
 
 size_t IPv6DstOpts::write(uint8_t *buf, uint8_t proto) const
 {
-    return IPv6HopByHop {}.write(buf, proto);
+    const size_t len = size();
+    const std::array<uint8_t, 4> hdr = {proto, hdr_ext_len, IPV6_TLV_PADN,
+                                        static_cast<uint8_t>(len - 4)};
+
+    std::memset(buf, 0, len);
+    std::memcpy(buf, hdr.data(), hdr.size());
+    return len;
 }
 
 size_t IPv6Mobility::size()
