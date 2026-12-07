@@ -7,6 +7,7 @@
 #include <linux/in.h>
 #include <linux/ipv6.h>
 
+#include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 #include <stddef.h>
 
@@ -16,8 +17,7 @@
 #define EH_COMMON_SHIFT 3
 #define EH_AH_OFFSET 2
 #define EH_AH_SHIFT 2
-#define EH_FRAG_OFFSET 8
-#define EH_FRAG_SHIFT 0
+#define BF_IPV6_FRAG_OFFSET_MASK_BE bpf_htons(0xfff8U)
 
 /* Keep these bits in sync with cgen/packet.c. */
 #define BF_IPV6_EH_HOPOPTS (1U << 0U)
@@ -37,11 +37,24 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
     ctx->l4_offset = ctx->l3_offset + sizeof(struct ipv6hdr);
 
     for (int i = 0; i <= BF_IPV6_EXT_MAX_CHAIN; ++i) {
-        struct ipv6_opt_hdr _ext;
-        struct ipv6_opt_hdr *ext;
+        struct
+        {
+            __u8 nexthdr;
+            __u8 hdrlen;
+            union
+            {
+                struct
+                {
+                    __be16 offset;
+                    __be32 id;
+                } __attribute__((packed, aligned(2))) fragment;
+            };
+        } _ext, *ext;
         __u8 hdrlen;
         __u8 offset;
         __u8 shift;
+
+        static_assert(sizeof(_ext) == 8, "IPv6 extension slice size");
 
         switch (next_hdr_type) {
         case IPPROTO_HOPOPTS:
@@ -70,6 +83,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         if (i == BF_IPV6_EXT_MAX_CHAIN)
             return -1;
 
+        // All supported extensions have at least eight bytes.
         ext =
             bpf_dynptr_slice(&ctx->dynptr, ctx->l4_offset, &_ext, sizeof(_ext));
         if (!ext)
@@ -81,10 +95,19 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
             offset = EH_AH_OFFSET;
             shift = EH_AH_SHIFT;
         } else if (next_hdr_type == IPPROTO_FRAGMENT) {
-            // Fixed size: the second byte is reserved, not a length
+            __be16 frag_offset =
+                ext->fragment.offset & BF_IPV6_FRAG_OFFSET_MASK_BE;
+
+            if (frag_offset) {
+                ctx->frag_offset = frag_offset;
+                ret = ext->nexthdr;
+                goto out;
+            }
+
+            // The Fragment header has a fixed size and uses a reserved byte.
             hdrlen = 0;
-            offset = EH_FRAG_OFFSET;
-            shift = EH_FRAG_SHIFT;
+            offset = sizeof(_ext);
+            shift = 0;
         } else {
             offset = EH_COMMON_OFFSET;
             shift = EH_COMMON_SHIFT;

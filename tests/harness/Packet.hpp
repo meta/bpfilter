@@ -73,6 +73,8 @@ struct IPv4
     static constexpr auto kDefaultDst = "192.0.2.2";
     static constexpr uint8_t kDefaultTTL = 64;
     static constexpr uint16_t kDefaultId = 1;
+    static constexpr uint16_t kDontFragment = 0x4000;
+    static constexpr uint16_t kMoreFragments = 0x2000;
 
     IPv4Addr saddr = kDefaultSrc;
     IPv4Addr daddr = kDefaultDst;
@@ -85,6 +87,9 @@ struct IPv4
 
     /// Total Length value override. If unset, use the actual total length.
     std::optional<uint16_t> tot_len = std::nullopt;
+
+    /// Flags and Fragment Offset in host byte order.
+    uint16_t frag_off = 0;
 
     static constexpr uint16_t ether_type = 0x0800;
     static constexpr uint8_t ip_proto = 4; // IPPROTO_IPIP
@@ -143,11 +148,17 @@ struct IPv6HopByHop
 };
 
 /**
- * @brief IPv6 Fragment header for a single fragment (offset 0, M flag unset).
+ * @brief IPv6 Fragment header.
  */
 struct IPv6Fragment
 {
     uint8_t reserved = 0;
+
+    /// Fragment offset, in 8-byte units.
+    uint16_t offset = 0;
+
+    /// More Fragments flag.
+    bool more = false;
 
     static constexpr uint8_t ip_proto = 44; // IPPROTO_FRAGMENT
 

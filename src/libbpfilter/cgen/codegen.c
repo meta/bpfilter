@@ -541,6 +541,7 @@ static int _bf_codegen_generate_log(struct bf_codegen *program,
 {
     _clean_bf_jmpctx_ struct bf_jmpctx l3_ctx = bf_jmpctx_default();
     _clean_bf_jmpctx_ struct bf_jmpctx l4_ctx = bf_jmpctx_default();
+    _clean_bf_jmpctx_ struct bf_jmpctx l4_hdr_ctx = bf_jmpctx_default();
     _clean_bf_jmpctx_ struct bf_jmpctx null_ctx = bf_jmpctx_default();
     _clean_bf_jmpctx_ struct bf_jmpctx rate_ctx = bf_jmpctx_default();
     int r;
@@ -552,7 +553,7 @@ static int _bf_codegen_generate_log(struct bf_codegen *program,
         return 0;
 
     if (rule->log == BF_FLAG(BF_LOG_OPT_5_TUPLE)) {
-        /* A 5-tuple is only complete for IPv4/IPv6 packets using TCP/UDP.
+        /* A 5-tuple needs an IPv4/IPv6 packet with a parsed TCP/UDP header.
          * Skip only the log action for other packets, leaving the rule's
          * remaining actions and verdict unchanged. */
         EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_7, htobe16(ETH_P_IP), 2));
@@ -562,6 +563,11 @@ static int _bf_codegen_generate_log(struct bf_codegen *program,
         EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, IPPROTO_TCP, 2));
         EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, IPPROTO_UDP, 1));
         l4_ctx = bf_jmpctx_get(program, BPF_JMP_A(0));
+
+        EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_10,
+                                  BF_PROG_CTX_OFF(l4_hdr)));
+        l4_hdr_ctx =
+            bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_1, 0, 0));
     }
 
     if (rule->log_rate_ns) {

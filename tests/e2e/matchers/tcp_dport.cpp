@@ -28,13 +28,14 @@ static void tcp_dport_eq(void **state)
                                            bft_port_be(80))},
                               bf_counter()));
 
-    // TCP dport=80 should match -> DROP
-    bft_assert_prog_run(
-        "test_tcp_dport", test->hook(),
-        bft::Ethernet() /
-            bft::IPv4 {.saddr = "127.0.0.1", .daddr = "127.0.0.2"} /
-            bft::TCP {.sport = 12345, .dport = 80},
-        test->verdictDrop());
+    // The Don't Fragment flag leaves the TCP header available.
+    const auto ipv4_df = bft::Ethernet() /
+                         bft::IPv4 {.saddr = "127.0.0.1",
+                                    .daddr = "127.0.0.2",
+                                    .frag_off = bft::IPv4::kDontFragment} /
+                         bft::TCP {.sport = 12345, .dport = 80};
+    bft_assert_prog_run("test_tcp_dport", test->hook(), ipv4_df,
+                        test->verdictDrop());
 
     // TCP over IPv6 dport=80 should also match -> DROP
     bft_assert_prog_run(

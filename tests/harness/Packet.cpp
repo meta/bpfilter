@@ -115,6 +115,7 @@ size_t IPv4::write(uint8_t *buf, uint8_t proto, size_t payload) const
     hdr.tos = tos;
     hdr.tot_len = htons(tot_len.value_or(sizeof(hdr) + payload));
     hdr.id = htons(id);
+    hdr.frag_off = htons(frag_off);
     hdr.ttl = ttl;
     hdr.protocol = proto;
     hdr.saddr = htonl(saddr.addr);
@@ -168,8 +169,10 @@ size_t IPv6Fragment::size()
 
 size_t IPv6Fragment::write(uint8_t *buf, uint8_t proto) const
 {
-    const std::array<uint8_t, kIPv6ExtHdrLen> hdr = {proto, reserved};
+    const uint16_t frag_off = htons((offset << 3) | (more ? 1 : 0));
+    std::array<uint8_t, kIPv6ExtHdrLen> hdr = {proto, reserved};
 
+    std::memcpy(&hdr[2], &frag_off, sizeof(frag_off));
     std::memcpy(buf, hdr.data(), hdr.size());
     return hdr.size();
 }
