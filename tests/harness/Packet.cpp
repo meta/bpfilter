@@ -162,6 +162,20 @@ size_t IPv6HopByHop::write(uint8_t *buf, uint8_t proto) const
     return hdr.size();
 }
 
+size_t IPv6Mobility::size()
+{
+    return kIPv6ExtHdrLen;
+}
+
+size_t IPv6Mobility::write(uint8_t *buf, uint8_t proto) const
+{
+    // Header Len and MH Type are zero for a Binding Refresh Request.
+    const std::array<uint8_t, kIPv6ExtHdrLen> hdr = {proto};
+
+    std::memcpy(buf, hdr.data(), hdr.size());
+    return hdr.size();
+}
+
 size_t IPv6Fragment::size()
 {
     return kIPv6ExtHdrLen;
