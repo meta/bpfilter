@@ -26,17 +26,8 @@ Let's use the chain created in :doc:`block-addresses` as an example:
 It shows the number of packets and bytes that matched the rule.
 The chain's ``policy`` counter records packets that reached the policy.
 The ``error`` counter records processing errors.
-On packet hooks, the ``error`` counter includes packets that are malformed or that bpfilter cannot process.
-On XDP and TC, bpfilter parses up to 16 in-frame 802.1Q or 802.1ad tags.
-It drops and counts frames with a truncated VLAN tag or more than 16 tags.
-bpfilter parses up to 12 supported IPv6 extension headers per packet.
-Hop-by-Hop Options must immediately follow the IPv6 header.
-bpfilter drops and counts packets that exceed the limit or announce Hop-by-Hop Options later in the chain.
-IPv6 extension and transport headers must fit within the Payload Length and the packet buffer.
-IPv6 jumbograms must have a valid Jumbo Payload option in the initial Hop-by-Hop header and cannot contain a Fragment header.
-With zero Payload Length, skb hooks can use packet bounds for direct TCP aggregates with more than 65,535 bytes of IPv6 payload.
-IPv4 and transport headers must fit within IPv4 Total Length.
-With zero Total Length, skb hooks can use packet bounds for unfragmented TCP aggregates with more than 65,535 bytes at the IP layer.
+On packet hooks, ``error`` includes packets dropped before rule evaluation because their headers fail parser checks.
+See :doc:`../explanation/malformed-packets` for the checks and the cases that reach rule evaluation.
 
 If you want to print all your chains at once, use ``sudo bfcli ruleset get``. Both commands accept ``--no-set-content``, which helps when large sets make the output unreadable.
 
