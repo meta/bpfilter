@@ -1038,6 +1038,14 @@ static void reject_validation(void **state)
     assert_int_equal(bf_chain_new(&chain, "test", BF_HOOK_NF_LOCAL_IN,
                                   BF_VERDICT_ACCEPT, NULL, &rules),
                      -ENOTSUP);
+    bf_list_clean(&rules);
+
+    // XDP supports REJECT.
+    assert_ok(bf_rule_new(&rule));
+    rule->verdict = BF_VERDICT_REJECT;
+    assert_ok(bf_list_push(&rules, (void **)&rule));
+    assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
+                           &rules));
 }
 
 static void matcher_operator_validation(void **state)

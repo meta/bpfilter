@@ -178,7 +178,8 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
                         rule->reject_type, rule->index);
     }
 
-    if (rule->verdict == BF_VERDICT_REJECT) {
+    if (rule->verdict == BF_VERDICT_REJECT &&
+        bf_hook_to_flavor(chain->hook) != BF_FLAVOR_XDP) {
         return bf_err_r(-ENOTSUP, "reject is not supported by %s hook",
                         bf_hook_to_str(chain->hook));
     }

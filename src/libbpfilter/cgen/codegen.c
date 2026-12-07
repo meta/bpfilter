@@ -912,6 +912,7 @@ int bf_codegen_generate(struct bf_codegen *program)
 {
     const struct bf_chain *chain = program->runtime.chain;
     bool policy_reachable = true;
+    bool has_reject = false;
     int ret_code;
     int r;
 
@@ -962,6 +963,9 @@ int bf_codegen_generate(struct bf_codegen *program)
         if (r)
             return r;
 
+        if (rule->verdict == BF_VERDICT_REJECT)
+            has_reject = true;
+
         if (_bf_codegen_has_fixup(program, BF_FIXUP_TYPE_JMP_NEXT_RULE)) {
             r = _bf_codegen_fixup(program, BF_FIXUP_TYPE_JMP_NEXT_RULE);
             if (r)
@@ -971,6 +975,9 @@ int bf_codegen_generate(struct bf_codegen *program)
             break;
         }
     }
+
+    if (has_reject)
+        bf_warn("chain '%s': REJECT replies are not rate-limited", chain->name);
 
     if (policy_reachable) {
         r = program->runtime.ops->gen_inline_epilogue(program);
