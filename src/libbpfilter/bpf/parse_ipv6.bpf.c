@@ -19,20 +19,11 @@
 #define EH_AH_SHIFT 2
 #define BF_IPV6_FRAG_OFFSET_MASK_BE bpf_htons(0xfff8U)
 
-/* Keep these bits in sync with cgen/packet.c. */
-#define BF_IPV6_EH_HOPOPTS (1U << 0U)
-#define BF_IPV6_EH_ROUTING (1U << 1U)
-#define BF_IPV6_EH_FRAGMENT (1U << 2U)
-#define BF_IPV6_EH_AH (1U << 3U)
-#define BF_IPV6_EH_DSTOPTS (1U << 4U)
-#define BF_IPV6_EH_MH (1U << 5U)
-
 int bf_parse_ipv6(struct bf_runtime *ctx)
 {
     struct ipv6hdr *ip6hdr = ctx->l3_hdr;
     __u8 next_hdr_type = ip6hdr->nexthdr;
-    __u8 ipv6_eh = 0;
-    int ret = -1;
+    __be16 frag_offset = 0;
 
     ctx->l4_offset = ctx->l3_offset + sizeof(struct ipv6hdr);
 
@@ -58,27 +49,19 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
 
         switch (next_hdr_type) {
         case IPPROTO_HOPOPTS:
-            ipv6_eh |= BF_IPV6_EH_HOPOPTS;
-            break;
         case IPPROTO_ROUTING:
-            ipv6_eh |= BF_IPV6_EH_ROUTING;
-            break;
         case IPPROTO_DSTOPTS:
-            ipv6_eh |= BF_IPV6_EH_DSTOPTS;
-            break;
         case IPPROTO_FRAGMENT:
-            ipv6_eh |= BF_IPV6_EH_FRAGMENT;
-            break;
         case IPPROTO_AH:
-            ipv6_eh |= BF_IPV6_EH_AH;
-            break;
         case IPPROTO_MH:
-            ipv6_eh |= BF_IPV6_EH_MH;
             break;
         default:
-            ret = next_hdr_type;
-            goto out;
+            return next_hdr_type;
         }
+
+        // A later fragment can announce an extension it does not carry.
+        if (frag_offset)
+            return BF_L4_PROTO_UNKNOWN;
 
         if (i == BF_IPV6_EXT_MAX_CHAIN)
             return -1;
@@ -94,8 +77,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
             if (ext->nexthdr != IPPROTO_NONE)
                 return -1;
 
-            ret = IPPROTO_NONE;
-            goto out;
+            return IPPROTO_NONE;
         }
 
         hdrlen = ext->hdrlen;
@@ -104,13 +86,12 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
             offset = EH_AH_OFFSET;
             shift = EH_AH_SHIFT;
         } else if (next_hdr_type == IPPROTO_FRAGMENT) {
-            __be16 frag_offset =
-                ext->fragment.offset & BF_IPV6_FRAG_OFFSET_MASK_BE;
+            frag_offset = ext->fragment.offset & BF_IPV6_FRAG_OFFSET_MASK_BE;
 
             if (frag_offset) {
                 ctx->frag_offset = frag_offset;
-                ret = ext->nexthdr;
-                goto out;
+                next_hdr_type = ext->nexthdr;
+                continue;
             }
 
             // The Fragment header has a fixed size and uses a reserved byte.
@@ -126,7 +107,5 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         next_hdr_type = ext->nexthdr;
     }
 
-out:
-    ctx->ipv6_eh = ipv6_eh;
-    return ret;
+    return -1;
 }

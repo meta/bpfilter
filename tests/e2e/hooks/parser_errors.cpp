@@ -138,6 +138,20 @@ static void skip_transport_header_on_later_fragments(void **state)
              BF_VERDICT_DROP,
              {{0, 1}}},
         });
+
+    const auto unknown = eth / bft::IPv6 {} / bft::IPv6Fragment {.offset = 3} /
+                         bft::IPv6Mobility {};
+
+    bft::assert_prog_run(
+        kPacketHooks,
+        bf::Chain("later_fragment_extension", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+            << bf::Rule(BF_VERDICT_DROP,
+                        {bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                     {bft::IPv6Mobility::ip_proto})})
+            << bf::Rule(BF_VERDICT_DROP,
+                        {bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                     {bft::TCP::ip_proto}, true)}),
+        {{unknown, BF_VERDICT_ACCEPT, {{bft::Policy, 1}}}});
 }
 
 static void mobility_header_is_terminal(void **state)

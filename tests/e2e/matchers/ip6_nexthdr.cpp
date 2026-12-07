@@ -36,17 +36,17 @@ static void ip6_nexthdr_eq(void **state)
             bft::TCP {.sport = 12345, .dport = 80},
         test->verdictDrop());
 
-    // TCP after a Fragment header with reserved=8 -> nexthdr=6 -> DROP
-    bft_assert_prog_run("test_ip6_nexthdr", test->hook(),
-                        bft::Ethernet() / bft::IPv6 {} / bft::IPv6HopByHop {} /
-                            bft::IPv6Fragment {.reserved = 8} / bft::TCP {},
-                        test->verdictDrop());
+    const auto hop_frag_tcp = bft::Ethernet {} / bft::IPv6 {} /
+                              bft::IPv6HopByHop {} / bft::IPv6Fragment {} /
+                              bft::TCP {};
+    const auto frag_tcp =
+        bft::Ethernet {} / bft::IPv6 {} / bft::IPv6Fragment {} / bft::TCP {};
 
-    // TCP after a Fragment header as the first extension header -> DROP
-    bft_assert_prog_run("test_ip6_nexthdr", test->hook(),
-                        bft::Ethernet() / bft::IPv6 {} / bft::IPv6Fragment {} /
-                            bft::TCP {},
-                        test->verdictDrop());
+    // The base header names an extension even though the L4 protocol is TCP.
+    bft_assert_prog_run("test_ip6_nexthdr", test->hook(), hop_frag_tcp,
+                        test->verdictAccept());
+    bft_assert_prog_run("test_ip6_nexthdr", test->hook(), frag_tcp,
+                        test->verdictAccept());
 
     // UDP over IPv6 -> nexthdr=17 -> ACCEPT
     bft_assert_prog_run(
@@ -56,7 +56,22 @@ static void ip6_nexthdr_eq(void **state)
             bft::UDP {.sport = 12345, .dport = 53},
         test->verdictAccept());
 
-    bft_assert_counter_eq("test_ip6_nexthdr", 0, 3, -1);
+    bft_assert_counter_eq("test_ip6_nexthdr", 0, 1, -1);
+
+    BFT_CHAIN_SET(
+        bf::Chain("test_ip6_nexthdr", test->hook(), BF_VERDICT_ACCEPT)
+        << bf::Rule(BF_VERDICT_DROP,
+                    {bf::Matcher(BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
+                                 {bft::IPv6Fragment::ip_proto}),
+                     bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                 {bft::TCP::ip_proto})},
+                    bf_counter()));
+
+    bft_assert_prog_run("test_ip6_nexthdr", test->hook(), hop_frag_tcp,
+                        test->verdictAccept());
+    bft_assert_prog_run("test_ip6_nexthdr", test->hook(), frag_tcp,
+                        test->verdictDrop());
+    bft_assert_counter_eq("test_ip6_nexthdr", 0, 1, -1);
 
     // Negation
     BFT_CHAIN_SET(bf::Chain("test_ip6_nexthdr", test->hook(), BF_VERDICT_ACCEPT)
@@ -94,8 +109,8 @@ static void ip6_nexthdr_in(void **state)
     auto *test = static_cast<MatcherTest *>(*state);
 
     auto set = bf::Set({BF_MATCHER_IP6_NEXTHDR});
-    set << std::vector<uint8_t> {6} // TCP
-        << std::vector<uint8_t> {17}; // UDP
+    set << std::vector<uint8_t> {bft::IPv6HopByHop::ip_proto}
+        << std::vector<uint8_t> {bft::TCP::ip_proto};
 
     BFT_CHAIN_SET(
         bf::Chain("test_ip6_nexthdr", test->hook(), BF_VERDICT_ACCEPT)
@@ -110,13 +125,17 @@ static void ip6_nexthdr_in(void **state)
             bft::TCP {.sport = 12345, .dport = 80},
         test->verdictDrop());
 
-    // UDP -> nexthdr=17 is also in set -> DROP
-    bft_assert_prog_run(
-        "test_ip6_nexthdr", test->hook(),
-        bft::Ethernet() /
-            bft::IPv6 {.saddr = "2001:db8::1", .daddr = "2001:db8::2"} /
-            bft::UDP {.sport = 12345, .dport = 53},
-        test->verdictDrop());
+    // Hop-by-Hop Options is in the set regardless of the L4 protocol.
+    bft_assert_prog_run("test_ip6_nexthdr", test->hook(),
+                        bft::Ethernet() / bft::IPv6 {} / bft::IPv6HopByHop {} /
+                            bft::UDP {},
+                        test->verdictDrop());
+
+    // The base header names Fragment, which is outside the set.
+    bft_assert_prog_run("test_ip6_nexthdr", test->hook(),
+                        bft::Ethernet {} / bft::IPv6 {} / bft::IPv6Fragment {} /
+                            bft::TCP {},
+                        test->verdictAccept());
 
     // ICMPv6 -> nexthdr=58 not in set -> ACCEPT
     bft_assert_prog_run(

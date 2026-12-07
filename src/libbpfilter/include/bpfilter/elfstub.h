@@ -80,18 +80,18 @@ struct bpf_insn;
 enum bf_elfstub_id
 {
     /**
-     * Parse IPv6 extension headers and record their types in the runtime context.
+     * Walk IPv6 extension headers to find the L4 protocol.
      *
      * `int bf_parse_ipv6(struct bf_runtime *ctx)`
      *
      * **Parameters**
      * - `ctx`: address of the `bf_runtime` context of the program.
      *
-     * **Return** The L4 protocol on success. For a non-first fragment, return
-     *            the Fragment header's Next Header value and record its
-     *            fragment offset. Return -1 for an unreadable extension
-     *            header, an invalid Mobility Header Payload Proto, or a chain
-     *            over the extension header limit.
+     * **Return** The L4 protocol on success. For a non-first fragment, record
+     *            its offset and return `BF_L4_PROTO_UNKNOWN` when its Next
+     *            Header names another extension. Return -1 for an unreadable
+     *            extension header, an invalid Mobility Header Payload Proto,
+     *            or a chain over the extension header limit.
      */
     BF_ELFSTUB_PARSE_IPV6,
 
