@@ -117,10 +117,9 @@ struct bf_rule_state
  * the verifier might not be able to keep track of them, leading to verification
  * failures.
  *
- * @warning Not all the BPF verifier versions are born equal, as older ones
- * might require stack access to be 8-bytes aligned to work properly. Hence, all
- * fields of the runtime context are aligned to 8 bytes, and `bf_runtime` size
- * must be a multiple of 8.
+ * Pointer fields and header buffers start on 8-byte stack boundaries.
+ * Smaller scalar fields may share a stack slot and use loads and stores
+ * of their own width. The size of `bf_runtime` must be a multiple of 8.
  */
 struct bf_runtime
 {
@@ -161,6 +160,10 @@ struct bf_runtime
 
     /** Offset of the layer 4 protocol header. */
     __u32 bf_aligned(8) l4_offset;
+
+    /** Exclusive end of the declared IP payload, or an upper bound for
+     * possible IPv6 jumbograms or BIG TCP packets. */
+    __u32 ip_payload_end;
 
     /** On ingress, index of the input interface. On egress, index of the
      * output interface. */
