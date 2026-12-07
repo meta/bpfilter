@@ -23,6 +23,7 @@
 #include "cgen/jmp.h"
 #include "cgen/matcher/cmp.h"
 #include "cgen/runtime.h"
+#include "cgen/stub.h"
 #include "filter.h"
 
 /** @todo Add support for input and output interface filtering based on the
@@ -72,6 +73,7 @@ _bf_matcher_generate_meta_flow_probability(struct bf_codegen *program,
 {
     float proba = *(float *)bf_matcher_payload(matcher);
     uint32_t threshold = (uint32_t)((double)UINT32_MAX * (proba / 100.0));
+    int r;
 
     // Ensure L3 is IPv4 or IPv6, skip to next rule otherwise
     EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_7, htobe16(ETH_P_IP), 2));
@@ -82,6 +84,10 @@ _bf_matcher_generate_meta_flow_probability(struct bf_codegen *program,
     EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, IPPROTO_TCP, 2));
     EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, IPPROTO_UDP, 1));
     EMIT_FIXUP_JMP_NEXT_RULE(program, BPF_JMP_A(0));
+
+    r = bf_stub_load_header(program, BF_MATCHER_LAYER_4, BPF_REG_1);
+    if (r)
+        return r;
 
     /* Calculate flow hash using the bf_flow_hash elfstub.
      *

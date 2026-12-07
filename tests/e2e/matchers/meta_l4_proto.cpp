@@ -70,6 +70,16 @@ static void meta_l4_proto_eq(void **state)
         test->verdictDrop());
 
     bft_assert_counter_eq("test_meta_l4_proto", 0, 1, -1);
+
+    bft::assert_prog_run(
+        bf::Chain("test_meta_l4_proto_ipip", test->hook(), BF_VERDICT_ACCEPT)
+            << bf::Rule(BF_VERDICT_DROP,
+                        {bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                     bft_u16_payload(bft::IPv4::ip_proto))},
+                        bf_counter()),
+        {{bft::Ethernet() / bft::IPv4 {} / bft::IPv4 {} / bft::TCP {},
+          BF_VERDICT_DROP,
+          {{0, 1}}}});
 }
 
 int main()

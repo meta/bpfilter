@@ -112,11 +112,9 @@ static int _bf_matcher_pkt_prepare_header(struct bf_codegen *program,
         EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, IPPROTO_UDP, 1));
         EMIT_FIXUP_JMP_NEXT_RULE(program, BPF_JMP_A(0));
 
-        EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_6, BPF_REG_10,
-                                  BF_PROG_CTX_OFF(l4_hdr)));
-        return 0;
+        return bf_stub_load_header(program, BF_MATCHER_LAYER_4, BPF_REG_6);
     default:
-        return bf_stub_load_header(program, meta, BPF_REG_6);
+        return bf_stub_load_header(program, meta->layer, BPF_REG_6);
     }
 }
 
@@ -125,7 +123,7 @@ static int _bf_matcher_pkt_load(struct bf_codegen *program,
 {
     int r;
 
-    r = bf_stub_load_header(program, meta, BPF_REG_6);
+    r = bf_stub_load_header(program, meta->layer, BPF_REG_6);
     if (r)
         return r;
 
@@ -305,7 +303,7 @@ static int _bf_matcher_pkt_generate_ip6_dscp(struct bf_codegen *program,
     uint8_t dscp;
     int r;
 
-    r = bf_stub_load_header(program, meta, BPF_REG_6);
+    r = bf_stub_load_header(program, meta->layer, BPF_REG_6);
     if (r)
         return r;
 
@@ -350,7 +348,7 @@ static int _bf_matcher_pkt_generate_set(struct bf_codegen *program,
                             bf_matcher_type_to_str(set->key[0]));
         }
 
-        r = bf_stub_load_header(program, meta, BPF_REG_6);
+        r = bf_stub_load_header(program, meta->layer, BPF_REG_6);
         if (r)
             return bf_err_r(r, "failed to load protocol header into BPF_REG_6");
 
