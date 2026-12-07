@@ -706,6 +706,16 @@ void single_rule__ip6_nexthdr(::benchmark::State &state)
         state.SetIterationTime(stats.seconds());
     }
 
+    _free_bf_chain_ struct bf_chain *snapshot = nullptr;
+    _free_bf_hookopts_ struct bf_hookopts *hookopts = nullptr;
+
+    if (bf_chain_get(chain.name().c_str(), &snapshot, &hookopts) < 0)
+        throw std::runtime_error("failed to read benchmark chain counters");
+    if (snapshot->error_counters.count) {
+        state.SkipWithError("packet parser dropped the benchmark input");
+        return;
+    }
+
     prog.recordCounters(state);
     state.SetLabel("1 rule, ip6.nexthdr");
 }

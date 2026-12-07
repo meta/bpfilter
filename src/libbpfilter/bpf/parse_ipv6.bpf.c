@@ -72,6 +72,10 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         if (!ext)
             return -1;
 
+        // Only the IPv6 header can announce Hop-by-Hop Options.
+        if (ext->nexthdr == IPPROTO_HOPOPTS)
+            return -1;
+
         // RFC 6275 section 9.2 requires Payload Proto to be IPPROTO_NONE.
         if (next_hdr_type == IPPROTO_MH) {
             if (ext->nexthdr != IPPROTO_NONE)
