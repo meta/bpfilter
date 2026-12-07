@@ -4,6 +4,7 @@
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 
+#include <netinet/in.h>
 #include <utility>
 
 #include "Chain.hpp"
@@ -139,12 +140,34 @@ static void skip_transport_header_on_later_fragments(void **state)
         });
 }
 
+static void mobility_header_is_terminal(void **state)
+{
+    (void)state;
+
+    const auto packet = bft::Ethernet {} / bft::IPv6 {} / bft::IPv6Mobility {};
+
+    bft::assert_prog_run(
+        kPacketHooks,
+        bf::Chain("mobility_header", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+            << bf::Rule(BF_VERDICT_ACCEPT,
+                        {bf::Matcher(BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
+                                     {bft::IPv6Mobility::ip_proto}),
+                         bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                     {IPPROTO_NONE})},
+                        bf_counter()),
+        {
+            {packet, BF_VERDICT_ACCEPT, {{0, 1}}},
+            {packet / bft::IPv4 {}, BF_VERDICT_DROP, {{bft::Error, 1}}},
+        });
+}
+
 int main()
 {
     const CMUnitTest tests[] = {
         cmocka_unit_test(drop_unreadable_headers),
         cmocka_unit_test(ipv6_extension_limit),
-        cmocka_unit_test(skip_transport_header_on_later_fragments)};
+        cmocka_unit_test(skip_transport_header_on_later_fragments),
+        cmocka_unit_test(mobility_header_is_terminal)};
 
     return cmocka_run_group_tests(tests, bft_e2e_setup, bft_e2e_teardown);
 }

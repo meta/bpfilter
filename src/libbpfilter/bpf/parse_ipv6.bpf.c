@@ -89,6 +89,15 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         if (!ext)
             return -1;
 
+        // RFC 6275 section 9.2 requires Payload Proto to be IPPROTO_NONE.
+        if (next_hdr_type == IPPROTO_MH) {
+            if (ext->nexthdr != IPPROTO_NONE)
+                return -1;
+
+            ret = IPPROTO_NONE;
+            goto out;
+        }
+
         hdrlen = ext->hdrlen;
 
         if (next_hdr_type == IPPROTO_AH) {
