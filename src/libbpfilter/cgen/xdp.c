@@ -8,6 +8,7 @@
 #include <linux/bpf.h>
 #include <linux/bpf_common.h>
 #include <linux/icmp.h>
+#include <linux/icmpv6.h>
 #include <linux/if_ether.h>
 
 #include <endian.h>
@@ -124,13 +125,14 @@ struct bf_xdp_reject_reply
 };
 
 /**
- * @brief Replies sent for each reject type, to IPv4 packets.
+ * @brief Replies sent for each reject type, to IPv4 and IPv6 packets.
  *
- * The ICMP stub takes the type and code of the error as arguments.
+ * The ICMP and ICMPv6 stubs take the type and code of the error as arguments.
  */
 static const struct
 {
     struct bf_xdp_reject_reply ipv4;
+    struct bf_xdp_reject_reply ipv6;
 } _bf_xdp_reject_replies[] = {
     [BF_REJECT_PORT_UNREACH] =
         {
@@ -138,6 +140,11 @@ static const struct
                 {
                     BF_ELFSTUB_XDP_REJECT_ICMP,
                     {ICMP_DEST_UNREACH, ICMP_PORT_UNREACH},
+                },
+            .ipv6 =
+                {
+                    BF_ELFSTUB_XDP_REJECT_ICMP6,
+                    {ICMPV6_DEST_UNREACH, ICMPV6_PORT_UNREACH},
                 },
         },
 };
@@ -184,7 +191,8 @@ _bf_xdp_gen_inline_reject_if_proto(struct bf_codegen *program,
  *
  * The reply is built in place of the original packet by an ELF stub, then
  * sent back through the ingress interface with `XDP_TX`. Packets the stub
- * can't reply to are dropped, as well as the non-IPv4 packets.
+ * can't reply to are dropped, as well as the packets which are neither IPv4
+ * nor IPv6.
  *
  * @param program Program to generate bytecode for. Can't be NULL.
  * @param type Reply to send.
@@ -202,6 +210,11 @@ static int _bf_xdp_gen_inline_reject(struct bf_codegen *program,
 
     r = _bf_xdp_gen_inline_reject_if_proto(program, ETH_P_IP,
                                            &_bf_xdp_reject_replies[type].ipv4);
+    if (r)
+        return r;
+
+    r = _bf_xdp_gen_inline_reject_if_proto(program, ETH_P_IPV6,
+                                           &_bf_xdp_reject_replies[type].ipv6);
     if (r)
         return r;
 

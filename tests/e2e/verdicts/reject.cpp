@@ -3,7 +3,10 @@
  * Copyright (c) 2026 Meta Platforms, Inc. and affiliates.
  */
 
+#include <algorithm>
 #include <cstring>
+#include <initializer_list>
+#include <utility>
 #include <vector>
 
 #include "Chain.hpp"
@@ -14,8 +17,10 @@
 extern "C" {
 #include <linux/bpf.h>
 #include <linux/icmp.h>
+#include <linux/icmpv6.h>
 #include <linux/if_ether.h>
 #include <linux/ip.h>
+#include <linux/ipv6.h>
 
 #include <bpfilter/bpf.h>
 #include <bpfilter/bpfilter.h>
@@ -91,21 +96,22 @@ bf::Rule reject_rule()
 }
 
 /**
- * Run `pkt` through the XDP program of chain `name`, check the program
- * returned `expected`, and return the packet as the program left it.
+ * Run the `len` bytes packet `data` through the XDP program of chain `name`,
+ * check the program returned `expected`, and return the packet as the program
+ * left it.
  */
-std::vector<uint8_t> run_xdp(const char *name, const bft::Packet &pkt,
+std::vector<uint8_t> run_xdp(const char *name, const uint8_t *data, size_t len,
                              int expected)
 {
-    std::vector<uint8_t> out(512);
+    std::vector<uint8_t> out(2048);
     _cleanup_close_ int fd = bf_chain_prog_fd(name);
     union bpf_attr attr = {};
 
     assert_true(fd >= 0);
 
     attr.test.prog_fd = fd;
-    attr.test.data_in = (unsigned long long)pkt.data.data();
-    attr.test.data_size_in = pkt.len;
+    attr.test.data_in = (unsigned long long)data;
+    attr.test.data_size_in = len;
     attr.test.data_out = (unsigned long long)out.data();
     attr.test.data_size_out = out.size();
     attr.test.repeat = 1;
@@ -116,6 +122,12 @@ std::vector<uint8_t> run_xdp(const char *name, const bft::Packet &pkt,
     out.resize(attr.test.data_size_out);
 
     return out;
+}
+
+std::vector<uint8_t> run_xdp(const char *name, const bft::Packet &pkt,
+                             int expected)
+{
+    return run_xdp(name, pkt.data.data(), pkt.len, expected);
 }
 
 /**
@@ -159,6 +171,69 @@ void assert_icmp_reply(const bft::Packet &pkt,
                           sizeof(*icmph) + quote_len),
                      0);
     assert_memory_equal(quote, &pkt.data[ETH_HLEN], quote_len);
+}
+
+// Longest quote of an ICMPv6 error: 1280 - 40 - 8 bytes
+constexpr size_t kIPv6QuoteMax = 1232;
+
+// ICMPv6 redirect message type, missing from Linux UAPI headers
+constexpr uint8_t kICMPv6Redirect = 137;
+
+/**
+ * Check `reply` is the ICMPv6 port unreachable error for the IPv6 packet
+ * `pkt`, quoting the packet up to 1232 bytes.
+ */
+void assert_icmp6_reply(const uint8_t *pkt, const std::vector<uint8_t> &reply)
+{
+    const auto *orig = reinterpret_cast<const struct ipv6hdr *>(&pkt[ETH_HLEN]);
+    const size_t quote_len =
+        std::min(sizeof(*orig) + ntohs(orig->payload_len), kIPv6QuoteMax);
+    const auto *eth = reinterpret_cast<const struct ethhdr *>(reply.data());
+    const auto *ip6h =
+        reinterpret_cast<const struct ipv6hdr *>(&reply[ETH_HLEN]);
+    const auto *icmp6h = reinterpret_cast<const struct icmp6hdr *>(
+        &reply[ETH_HLEN + sizeof(*ip6h)]);
+    const uint8_t *quote = &reply[ETH_HLEN + sizeof(*ip6h) + sizeof(*icmp6h)];
+    const uint32_t icmp6_len = sizeof(*icmp6h) + quote_len;
+    const uint8_t pseudo_tail[] = {0,
+                                   0,
+                                   static_cast<uint8_t>(icmp6_len >> 8),
+                                   static_cast<uint8_t>(icmp6_len),
+                                   0,
+                                   0,
+                                   0,
+                                   IPPROTO_ICMPV6};
+    uint32_t sum;
+
+    assert_int_equal(reply.size(), ETH_HLEN + sizeof(*ip6h) + icmp6_len);
+
+    assert_memory_equal(eth->h_dest, &pkt[ETH_ALEN], ETH_ALEN);
+    assert_memory_equal(eth->h_source, &pkt[0], ETH_ALEN);
+    assert_int_equal(eth->h_proto, htons(ETH_P_IPV6));
+
+    // Version 6, traffic class and flow label 0
+    assert_memory_equal(ip6h, "\x60\x00\x00\x00", 4);
+    assert_int_equal(ntohs(ip6h->payload_len), icmp6_len);
+    assert_int_equal(ip6h->nexthdr, IPPROTO_ICMPV6);
+    assert_int_equal(ip6h->hop_limit, 64);
+    assert_memory_equal(&ip6h->saddr, &orig->daddr, sizeof(orig->daddr));
+    assert_memory_equal(&ip6h->daddr, &orig->saddr, sizeof(orig->saddr));
+
+    assert_int_equal(icmp6h->icmp6_type, ICMPV6_DEST_UNREACH);
+    assert_int_equal(icmp6h->icmp6_code, ICMPV6_PORT_UNREACH);
+    assert_int_equal(icmp6h->icmp6_dataun.un_data32[0], 0);
+    sum = sum16(reinterpret_cast<const uint8_t *>(&ip6h->saddr),
+                sizeof(ip6h->saddr) + sizeof(ip6h->daddr));
+    sum = sum16(pseudo_tail, sizeof(pseudo_tail), sum);
+    assert_int_equal(
+        csum(reinterpret_cast<const uint8_t *>(icmp6h), icmp6_len, sum), 0);
+    assert_memory_equal(quote, &pkt[ETH_HLEN], quote_len);
+}
+
+void assert_icmp6_reply(const bft::Packet &pkt,
+                        const std::vector<uint8_t> &reply)
+{
+    assert_icmp6_reply(pkt.data.data(), reply);
 }
 
 } // namespace
@@ -310,6 +385,164 @@ static void ip4_no_reply(void **state)
     run_xdp("reject", pkt, XDP_DROP);
 }
 
+/**
+ * IPv6 packets are replaced with an ICMPv6 port unreachable error quoting
+ * their IPv6 header, extension headers, and the first 8 bytes of their
+ * transport header, sent back with `XDP_TX`.
+ */
+static void ip6_reply(void **state)
+{
+    bft::Packet pkt;
+
+    (void)state;
+
+    BFT_CHAIN_SET(bf::Chain("reject", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+                  << reject_rule());
+
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::UDP {};
+    assert_icmp6_reply(pkt, run_xdp("reject", pkt, XDP_TX));
+
+    // The whole TCP header is quoted: 60 bytes, not a multiple of 8
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::TCP {.syn = true};
+    assert_icmp6_reply(pkt, run_xdp("reject", pkt, XDP_TX));
+
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::ICMPv6 {};
+    assert_icmp6_reply(pkt, run_xdp("reject", pkt, XDP_TX));
+
+    // The traffic class of the reply is 0, as with the kernel's icmp6_send()
+    pkt = bft::Ethernet() / bft::IPv6 {.traffic_class = 0xb9} / bft::UDP {};
+    assert_icmp6_reply(pkt, run_xdp("reject", pkt, XDP_TX));
+
+    // Extension headers are quoted
+    pkt =
+        bft::Ethernet() / bft::IPv6 {} / bft::IPv6HopByHop {} / bft::ICMPv6 {};
+    assert_icmp6_reply(pkt, run_xdp("reject", pkt, XDP_TX));
+
+    // Routing, destination options, and authentication headers of 8 bytes
+    for (uint8_t nexthdr: std::initializer_list<uint8_t> {
+             IPPROTO_ROUTING, IPPROTO_DSTOPTS, IPPROTO_AH}) {
+        pkt =
+            bft::Ethernet() / bft::IPv6 {} / bft::IPv6HopByHop {} / bft::UDP {};
+        pkt.data[ETH_HLEN + offsetof(struct ipv6hdr, nexthdr)] = nexthdr;
+        assert_icmp6_reply(pkt, run_xdp("reject", pkt, XDP_TX));
+    }
+
+    // As many extension headers as the packet parser accepts: 12
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::IPv6HopByHop {};
+    for (int i = 0; i < 11; ++i)
+        pkt = std::move(pkt) / bft::IPv6DstOpts {};
+    pkt = std::move(pkt) / bft::UDP {};
+    assert_icmp6_reply(pkt, run_xdp("reject", pkt, XDP_TX));
+
+    // First fragment
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::IPv6Fragment {.more = true} /
+          bft::UDP {};
+    assert_icmp6_reply(pkt, run_xdp("reject", pkt, XDP_TX));
+
+    // The bytes after the IPv6 payload, such as Ethernet padding, are not
+    // quoted
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::UDP {};
+    pkt.len += 32;
+    assert_icmp6_reply(pkt, run_xdp("reject", pkt, XDP_TX));
+
+    /* Longer packets are quoted up to 1232 bytes: quotes of 121 and 1231
+     * bytes, exactly 1232 bytes, then capped at 1232 bytes. */
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::UDP {};
+    for (size_t payload_len:
+         std::initializer_list<size_t> {81, 1191, 1192, 1193, 1460}) {
+        std::vector<uint8_t> big(ETH_HLEN + sizeof(struct ipv6hdr) +
+                                 payload_len);
+
+        std::copy_n(pkt.data.begin(), pkt.len, big.begin());
+        for (size_t i = pkt.len; i < big.size(); ++i)
+            big[i] = static_cast<uint8_t>(i * 7 + 3);
+        big[ETH_HLEN + 4] = static_cast<uint8_t>(payload_len >> 8);
+        big[ETH_HLEN + 5] = static_cast<uint8_t>(payload_len);
+
+        assert_icmp6_reply(big.data(),
+                           run_xdp("reject", big.data(), big.size(), XDP_TX));
+    }
+
+    // Rules matching IPv6 only never reach the reply of other protocols
+    BFT_CHAIN_SET(bf::Chain("reject_ip6", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+                  << bf::Rule(BF_VERDICT_REJECT,
+                              {bf::Matcher(BF_MATCHER_IP6_NEXTHDR,
+                                           BF_MATCHER_EQ, {IPPROTO_UDP})}));
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::UDP {};
+    assert_icmp6_reply(pkt, run_xdp("reject_ip6", pkt, XDP_TX));
+
+    // VLAN-tagged frames match the rule, but are dropped without a reply
+    pkt = bft::Ethernet() / bft::VLAN {} / bft::IPv6 {} / bft::UDP {};
+    run_xdp("reject_ip6", pkt, XDP_DROP);
+}
+
+/**
+ * IPv6 packets the kernel wouldn't send an ICMPv6 error for are dropped
+ * without a reply.
+ */
+static void ip6_no_reply(void **state)
+{
+    bft::Packet pkt;
+
+    (void)state;
+
+    BFT_CHAIN_SET(bf::Chain("reject", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+                  << reject_rule());
+
+    // Link-layer broadcast
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::UDP {};
+    std::memcpy(&pkt.data[0], kBroadcast, ETH_ALEN);
+    run_xdp("reject", pkt, XDP_DROP);
+
+    // Multicast, unspecified, loopback, and IPv4-mapped addresses
+    for (const char *addr: {"ff02::1", "::", "::1", "::ffff:192.0.2.1"}) {
+        pkt = bft::Ethernet() / bft::IPv6 {.daddr = addr} / bft::UDP {};
+        run_xdp("reject", pkt, XDP_DROP);
+        pkt = bft::Ethernet() / bft::IPv6 {.saddr = addr} / bft::UDP {};
+        run_xdp("reject", pkt, XDP_DROP);
+    }
+
+    // Fragments other than the first one
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::IPv6Fragment {} / bft::UDP {};
+    pkt.data[ETH_HLEN + sizeof(struct ipv6hdr) + 3] = 0x08;
+    run_xdp("reject", pkt, XDP_DROP);
+
+    // ICMPv6 errors and redirect messages, even after extension headers
+    for (uint8_t type:
+         std::initializer_list<uint8_t> {ICMPV6_DEST_UNREACH, ICMPV6_PKT_TOOBIG,
+                                         ICMPV6_TIME_EXCEED, kICMPv6Redirect}) {
+        pkt = bft::Ethernet() / bft::IPv6 {} / bft::ICMPv6 {.type = type};
+        run_xdp("reject", pkt, XDP_DROP);
+        pkt = bft::Ethernet() / bft::IPv6 {} / bft::IPv6HopByHop {} /
+              bft::ICMPv6 {.type = type};
+        run_xdp("reject", pkt, XDP_DROP);
+    }
+
+    // No transport header after the extension headers
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::IPv6DstOpts {};
+    run_xdp("reject", pkt, XDP_DROP);
+
+    /* Less than 8 bytes after the extension headers, then a padding byte,
+     * with a protocol the packet parser doesn't read. */
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::IPv6HopByHop {} / bft::UDP {};
+    pkt.data[ETH_HLEN + 5] -= 1;
+    pkt.data[ETH_HLEN + sizeof(struct ipv6hdr)] = kExperimentalProto;
+    run_xdp("reject", pkt, XDP_DROP);
+
+    /* Payload length larger than the packet. The transport header is
+     * complete, so the packet parser doesn't drop it. */
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::UDP {};
+    pkt.data[ETH_HLEN + 5] += 1;
+    run_xdp("reject", pkt, XDP_DROP);
+
+    /* Less than 8 bytes after the IPv6 header, then a padding byte, with a
+     * protocol the packet parser doesn't read. */
+    pkt = bft::Ethernet() / bft::IPv6 {} / bft::UDP {};
+    pkt.data[ETH_HLEN + 5] -= 1;
+    pkt.data[ETH_HLEN + offsetof(struct ipv6hdr, nexthdr)] = kExperimentalProto;
+    run_xdp("reject", pkt, XDP_DROP);
+}
+
 int main()
 {
     const std::vector<CMUnitTest> tests = {
@@ -319,6 +552,10 @@ int main()
         cmocka_unit_test_setup_teardown(ip4_reply, bft_matcher_test_setup,
                                         bft_matcher_test_teardown),
         cmocka_unit_test_setup_teardown(ip4_no_reply, bft_matcher_test_setup,
+                                        bft_matcher_test_teardown),
+        cmocka_unit_test_setup_teardown(ip6_reply, bft_matcher_test_setup,
+                                        bft_matcher_test_teardown),
+        cmocka_unit_test_setup_teardown(ip6_no_reply, bft_matcher_test_setup,
                                         bft_matcher_test_teardown),
     };
 
