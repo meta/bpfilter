@@ -7,7 +7,8 @@
 
 #include <stddef.h>
 
-struct bf_matcher_meta;
+#include <bpfilter/matcher.h>
+
 struct bf_codegen;
 
 /**
@@ -84,8 +85,8 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program);
  * - The size of the slice to request depends on the L4 protocol ID stored in @c r8
  * - There is no logic to process the L4 header and determine the L5 protocol
  *
- * If the L4 protocol is not supported, this function returns before requesting
- * a dynamic pointer slice, and the L4 protocol ID register is set to 0.
+ * For unsupported L4 protocols, leave @c r8 unchanged and record that no
+ * header slice is available.
  *
  * @param program Program to emit instructions into.
  * @return 0 on success, or negative errno value on error.
@@ -108,16 +109,15 @@ int bf_stub_rule_check_protocol(struct bf_codegen *program,
                                 const struct bf_matcher_meta *meta);
 
 /**
- * @brief Emit the instructions to load a header address into a register.
+ * @brief Load a header address or skip the rule if it is unavailable.
  *
  * @param program Program to emit the instructions into. Can't be NULL.
- * @param meta Metadata for the matcher type to apply. Defines the layer to load
- *        the header address for.
+ * @param layer Layer of the header to load.
  * @param reg Register to load the header address into.
  * @return 0 on success, or negative error value on error.
  */
-int bf_stub_load_header(struct bf_codegen *program,
-                        const struct bf_matcher_meta *meta, int reg);
+int bf_stub_load_header(struct bf_codegen *program, enum bf_matcher_layer layer,
+                        int reg);
 
 /**
  * @brief Copy bytes from `R6 + src_offset` to `R10 + dst_offset`.

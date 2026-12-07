@@ -75,10 +75,9 @@
  * The header's preprocessing is required to discover the protocols used in the
  * packet: processing L2 will provide us with information about L3, and so on. The
  * logic used to process layer X is responsible for discovering layer X+1: the L2
- * header preprocessing logic will discover the L3 protocol ID. When processing
- * layer X, if the protocol is not supported, the protocol ID is reset to 0 (so
- * we won't execute the rules for this layer) and subsequent layers are not
- * processed (because we can't discover their protocol).
+ * header preprocessing logic will discover the L3 protocol ID. An unsupported
+ * L3 protocol ends IP parsing. For an unsupported L4 protocol, @c r8 keeps
+ * the protocol ID and the L4 header pointer is null.
  *
  * For example, assuming IPv6 and TCP are the only supported protocols:
  * - L2 processing: discover the packet's ethertype (IPv6), and store it into
@@ -94,10 +93,10 @@
  *   @c r7 .
  * - L3 processing: the protocol ID in @c r7 is supported (IPv6), so a slice is
  *   created, and the L4 protocol ID is read from the IPV6 header into @c r8 .
- * - L4 processing: the protocol ID in @c r8 is no supported (TCP), @c r8 is
- *   set to 0 and we stop processing this layer.
- * - The program can now start executing the rules. No layer 4 rule will be
- *   executed as @c r8 won't match any protocol ID.
+ * - L4 processing: the protocol ID in @c r8 is unsupported (TCP), so the
+ *   parser skips the L4 slice and keeps the protocol ID.
+ * - Protocol matchers can use @c r8. Matchers that need L4 header fields
+ *   skip the rule when the header pointer is null.
  */
 
 #define EMIT(program, x)                                                       \

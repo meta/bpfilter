@@ -24,6 +24,10 @@ int bf_pkt_5_tuple_log(struct bf_runtime *ctx, __u32 rule_id, __u32 verdict,
     struct bf_log *log;
     __u16 l3_proto = (__u16)(l3_l4_proto >> 16);
     __u8 l4_proto = (__u8)l3_l4_proto;
+    void *l4_hdr = ctx->l4_hdr;
+
+    if (!l4_hdr)
+        return 0;
 
     log = bpf_ringbuf_reserve(ctx->log_map, sizeof(struct bf_log), 0);
     if (!log)
@@ -55,12 +59,12 @@ int bf_pkt_5_tuple_log(struct bf_runtime *ctx, __u32 rule_id, __u32 verdict,
     }
 
     if (l4_proto == IPPROTO_TCP) {
-        struct tcphdr *tcp = ctx->l4_hdr;
+        struct tcphdr *tcp = l4_hdr;
 
         log->pkt_5_tuple.sport = bpf_ntohs(tcp->source);
         log->pkt_5_tuple.dport = bpf_ntohs(tcp->dest);
     } else {
-        struct udphdr *udp = ctx->l4_hdr;
+        struct udphdr *udp = l4_hdr;
 
         log->pkt_5_tuple.sport = bpf_ntohs(udp->source);
         log->pkt_5_tuple.dport = bpf_ntohs(udp->dest);

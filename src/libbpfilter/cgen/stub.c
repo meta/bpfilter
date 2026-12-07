@@ -330,8 +330,7 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
 
     assert(program);
 
-    /* Parse the L4 protocol and handle unsupported protocols, similarly to
-     * bf_stub_parse_l3_hdr() above. */
+    // Keep the packet's protocol ID in r8 for protocol matchers.
     {
         _clean_bf_swich_ struct bf_swich swich =
             bf_swich_get(program, BPF_REG_8);
@@ -344,16 +343,17 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
                           BPF_MOV64_IMM(BPF_REG_4, sizeof(struct icmphdr)));
         EMIT_SWICH_OPTION(&swich, IPPROTO_ICMPV6,
                           BPF_MOV64_IMM(BPF_REG_4, sizeof(struct icmp6hdr)));
-        EMIT_SWICH_DEFAULT(&swich, BPF_MOV64_IMM(BPF_REG_8, 0));
+        EMIT_SWICH_DEFAULT(
+            &swich, BPF_MOV64_IMM(BPF_REG_4, 0),
+            BPF_ST_MEM(BPF_DW, BPF_REG_10, BF_PROG_CTX_OFF(l4_hdr), 0));
 
         r = bf_swich_generate(&swich);
         if (r)
             return r;
     }
-    _ = bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, 0, 0));
-
     EMIT(program,
          BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_4, BF_PROG_CTX_OFF(l4_size)));
+    _ = bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_4, 0, 0));
 
     // Call bpf_dynptr_slice()
     EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
@@ -401,17 +401,15 @@ int bf_stub_rule_check_protocol(struct bf_codegen *program,
     return 0;
 }
 
-int bf_stub_load_header(struct bf_codegen *program,
-                        const struct bf_matcher_meta *meta, int reg)
+int bf_stub_load_header(struct bf_codegen *program, enum bf_matcher_layer layer,
+                        int reg)
 {
     assert(program);
-    assert(meta);
 
-    switch (meta->layer) {
+    switch (layer) {
     case BF_MATCHER_LAYER_3:
         EMIT(program,
              BPF_LDX_MEM(BPF_DW, reg, BPF_REG_10, BF_PROG_CTX_OFF(l3_hdr)));
-        EMIT_FIXUP_JMP_NEXT_RULE(program, BPF_JMP_IMM(BPF_JEQ, reg, 0, 0));
         break;
     case BF_MATCHER_LAYER_4:
         EMIT(program,
@@ -420,8 +418,10 @@ int bf_stub_load_header(struct bf_codegen *program,
     default:
         return bf_err_r(-EINVAL,
                         "layer ID %d is not a valid layer to load header for",
-                        meta->layer);
+                        layer);
     }
+
+    EMIT_FIXUP_JMP_NEXT_RULE(program, BPF_JMP_IMM(BPF_JEQ, reg, 0, 0));
 
     return 0;
 }
