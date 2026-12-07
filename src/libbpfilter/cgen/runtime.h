@@ -15,6 +15,10 @@
 /** Value outside the protocol byte range when the L4 type is unknown. */
 #define BF_L4_PROTO_UNKNOWN 256
 
+/* Registered IPv6 extension header types missing from Linux UAPI headers. */
+#define BF_IPPROTO_HIP 139
+#define BF_IPPROTO_SHIM6 140
+
 /**
  * @file runtime.h
  *

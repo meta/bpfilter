@@ -30,6 +30,9 @@ The IPv6 parser drops packets that fail any of these checks.
   immediately follow the IPv6 header (:rfc:`8200`, Sections 4 and 4.3).
 - A Mobility Header has a Payload Proto value other than No Next Header
   (59) (:rfc:`6275`, Section 9.2).
+- A HIP header is shorter than 40 bytes (:rfc:`7401`, Section 5.1).
+- A Shim6 payload header declares a length other than eight bytes
+  (:rfc:`5533`, Section 5.2).
 - A packet with zero Payload Length and initial Hop-by-Hop Options lacks a
   Jumbo Payload option, has a malformed or repeated Jumbo Payload option,
   or includes a Fragment header. The Jumbo Payload Length must exceed
@@ -37,6 +40,11 @@ The IPv6 parser drops packets that fail any of these checks.
 
 When IPv6 Payload Length is nonzero, bpfilter checks the bounds of the
 Hop-by-Hop Options header and skips its options.
+
+HIP and Shim6 control headers end the extension walk. Their protocol
+numbers are available to ``meta.l4_proto``. Experimental Next Header values
+253 and 254 also reach rules as protocol numbers, with their payload left
+unparsed (:rfc:`4727`, Section 3.3).
 
 On XDP and TC, bpfilter also drops frames shorter than the 14-byte Ethernet
 header, frames with a truncated VLAN tag, and frames with more than 16

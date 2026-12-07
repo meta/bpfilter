@@ -448,10 +448,10 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
         EMIT(program, BPF_ALU64_REG(BPF_AND, BPF_REG_3, BPF_REG_2));
         EMIT(program, BPF_JMP_IMM(BPF_JNE, BPF_REG_3, 0, 4));
 
-        // EH with protocol numbers >64 are processed individually
-        EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, 135, 3));
-        EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, 139, 2));
-        EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, 140, 1));
+        // EH with protocol numbers >64 are processed individually.
+        EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, IPPROTO_MH, 3));
+        EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, BF_IPPROTO_HIP, 2));
+        EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, BF_IPPROTO_SHIM6, 1));
 
         // If no EH matched, nexthdr is L4, skip EH processing
         noehjmp = bf_jmpctx_get(program, BPF_JMP_A(0));
