@@ -240,6 +240,15 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 
         EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_1, BPF_REG_0, 0));
         EMIT(program, BPF_ALU64_IMM(BPF_AND, BPF_REG_1, 0x0f));
+
+        // IHL counts 32-bit words and must include the fixed IPv4 header.
+        r = bf_stub_drop_error_unless(
+            program,
+            BPF_JMP_IMM(BPF_JGE, BPF_REG_1, sizeof(struct iphdr) / 4, 0),
+            "IPv4 IHL is smaller than the fixed header");
+        if (r)
+            return r;
+
         EMIT(program, BPF_ALU64_IMM(BPF_LSH, BPF_REG_1, 2));
         EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
                                   BF_PROG_CTX_OFF(l3_offset)));

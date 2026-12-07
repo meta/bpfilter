@@ -17,6 +17,8 @@ static void drop_unreadable_headers(void **state)
 
     // A VLAN tag lets the TC test runner pass the short IP header to bpfilter.
     auto ipv4 = bft::Ethernet {} / bft::VLAN {} / bft::IPv4 {} / bft::TCP {};
+    auto ipv4_short_ihl =
+        bft::Ethernet {} / bft::VLAN {} / bft::IPv4 {.ihl = 4};
     auto ipv6 = bft::Ethernet {} / bft::VLAN {} / bft::IPv6 {} / bft::TCP {};
     auto tcp = ipv6;
     auto ipv6_extension =
@@ -33,6 +35,7 @@ static void drop_unreadable_headers(void **state)
         bf::Chain("parser_errors", BF_HOOK_XDP, BF_VERDICT_ACCEPT),
         {
             {ipv4, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {ipv4_short_ihl, BF_VERDICT_DROP, {{bft::Error, 1}}},
             {ipv6, BF_VERDICT_DROP, {{bft::Error, 1}}},
             {ipv6_extension, BF_VERDICT_DROP, {{bft::Error, 1}}},
             {tcp, BF_VERDICT_DROP, {{bft::Error, 1}}},
