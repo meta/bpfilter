@@ -30,7 +30,8 @@ On packet hooks, the ``error`` counter includes packets that are malformed or th
 On XDP and TC, bpfilter parses up to 16 in-frame 802.1Q or 802.1ad tags.
 It drops and counts frames with a truncated VLAN tag or more than 16 tags.
 bpfilter parses up to 12 supported IPv6 extension headers per packet.
-It drops packets that exceed this limit and counts them as errors.
+Hop-by-Hop Options must immediately follow the IPv6 header.
+bpfilter drops and counts packets that exceed the limit or announce Hop-by-Hop Options later in the chain.
 
 If you want to print all your chains at once, use ``sudo bfcli ruleset get``. Both commands accept ``--no-set-content``, which helps when large sets make the output unreadable.
 

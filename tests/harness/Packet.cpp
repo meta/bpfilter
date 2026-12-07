@@ -162,6 +162,16 @@ size_t IPv6HopByHop::write(uint8_t *buf, uint8_t proto) const
     return hdr.size();
 }
 
+size_t IPv6DstOpts::size()
+{
+    return IPv6HopByHop::size();
+}
+
+size_t IPv6DstOpts::write(uint8_t *buf, uint8_t proto) const
+{
+    return IPv6HopByHop {}.write(buf, proto);
+}
+
 size_t IPv6Mobility::size()
 {
     return kIPv6ExtHdrLen;

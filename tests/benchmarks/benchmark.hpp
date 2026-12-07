@@ -46,7 +46,7 @@ extern const std::array<uint8_t, 80> pkt_local_ip6_tcp;
 
 extern const std::array<uint8_t, 42> pkt_local_ip4_icmp;
 extern const std::array<uint8_t, 54> pkt_local_ip4_tcp;
-extern const std::array<uint8_t, 90> pkt_remote_ip6_eh;
+extern const std::array<uint8_t, 82> pkt_remote_ip6_eh;
 
 /**
  * Number of iterations to run the program for.

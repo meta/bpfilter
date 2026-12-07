@@ -64,26 +64,34 @@ static void drop_unreadable_headers(void **state)
         });
 }
 
-static void ipv6_extension_limit(void **state)
+static void ipv6_extension_chain(void **state)
 {
-    auto packet = bft::Ethernet {} / bft::VLAN {} / bft::IPv6 {};
-    std::vector<bft::PacketRun> packets;
-
     (void)state;
 
-    for (int i = 0; i < 12; ++i)
-        packet = std::move(packet) / bft::IPv6HopByHop {};
+    const auto ipv6 = bft::Ethernet {} / bft::IPv6 {};
+    auto packet = ipv6 / bft::IPv6HopByHop {};
+    for (int i = 1; i < 12; ++i)
+        packet = std::move(packet) / bft::IPv6DstOpts {};
 
-    packets = {
+    const std::vector<bft::PacketRun> packets = {
         {packet / bft::TCP {}, BF_VERDICT_ACCEPT, {{0, 1}}},
-        {packet / bft::IPv6HopByHop {} / bft::TCP {},
+        {packet / bft::IPv6DstOpts {} / bft::TCP {},
+         BF_VERDICT_DROP,
+         {{bft::Error, 1}}},
+        {ipv6 / bft::IPv6HopByHop {} / bft::IPv6HopByHop {},
+         BF_VERDICT_DROP,
+         {{bft::Error, 1}}},
+        {ipv6 / bft::IPv6DstOpts {} / bft::IPv6HopByHop {},
+         BF_VERDICT_DROP,
+         {{bft::Error, 1}}},
+        {ipv6 / bft::IPv6Fragment {.offset = 1} / bft::IPv6HopByHop {},
          BF_VERDICT_DROP,
          {{bft::Error, 1}}},
     };
 
     bft::assert_prog_run(
-        {BF_HOOK_XDP, BF_HOOK_TC_INGRESS},
-        bf::Chain("ipv6_extension_limit", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+        kPacketHooks,
+        bf::Chain("ipv6_extension_chain", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
             << bf::Rule(BF_VERDICT_ACCEPT,
                         {bf::Matcher(BF_MATCHER_TCP_DPORT, BF_MATCHER_EQ,
                                      bft_port_be(bft::TCP::kDefaultDport))},
@@ -91,8 +99,8 @@ static void ipv6_extension_limit(void **state)
         packets);
 
     bft::assert_prog_run(
-        {BF_HOOK_XDP, BF_HOOK_TC_INGRESS},
-        bf::Chain("ipv6_extension_limit", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+        kPacketHooks,
+        bf::Chain("ipv6_extension_chain", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
             << bf::Rule(BF_VERDICT_ACCEPT,
                         {bf::Matcher(BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
                                      {bft::IPv6HopByHop::ip_proto})},
@@ -179,7 +187,7 @@ int main()
 {
     const CMUnitTest tests[] = {
         cmocka_unit_test(drop_unreadable_headers),
-        cmocka_unit_test(ipv6_extension_limit),
+        cmocka_unit_test(ipv6_extension_chain),
         cmocka_unit_test(skip_transport_header_on_later_fragments),
         cmocka_unit_test(mobility_header_is_terminal)};
 

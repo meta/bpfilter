@@ -90,8 +90,9 @@ enum bf_elfstub_id
      * **Return** The L4 protocol on success. For a non-first fragment, record
      *            its offset and return `BF_L4_PROTO_UNKNOWN` when its Next
      *            Header names another extension. Return -1 for an unreadable
-     *            extension header, an invalid Mobility Header Payload Proto,
-     *            or a chain over the extension header limit.
+     *            extension header, misplaced Hop-by-Hop Options, an invalid
+     *            Mobility Header Payload Proto, or a chain over the extension
+     *            header limit.
      */
     BF_ELFSTUB_PARSE_IPV6,
 
