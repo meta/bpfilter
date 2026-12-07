@@ -15,6 +15,8 @@
 #include "cgen/runtime.h"
 
 #define BF_IPV6_FRAG_OFFSET_MASK_BE bpf_htons(0xfff8U)
+#define BF_HIP_MIN_LEN 40U
+#define BF_SHIM6_PAYLOAD_FLAG 0x80U
 
 extern int bpf_iter_num_new(struct bpf_iter_num *iter, int start, int end);
 extern int *bpf_iter_num_next(struct bpf_iter_num *iter);
@@ -143,6 +145,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
             __u8 hdrlen;
             union
             {
+                __u8 shim6_flags;
                 struct
                 {
                     __be16 offset;
@@ -162,6 +165,8 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         case IPPROTO_FRAGMENT:
         case IPPROTO_AH:
         case IPPROTO_MH:
+        case BF_IPPROTO_HIP:
+        case BF_IPPROTO_SHIM6:
             break;
         default:
             ret = next_hdr_type;
@@ -183,15 +188,13 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         if (!ext)
             return -1;
 
-        // Only the IPv6 header can announce Hop-by-Hop Options.
-        if (ext->nexthdr == IPPROTO_HOPOPTS)
-            return -1;
-
         len = (ext->hdrlen + 1U) * 8;
         if (next_hdr_type == IPPROTO_AH)
             len = (ext->hdrlen + 2U) * 4;
         else if (next_hdr_type == IPPROTO_FRAGMENT)
             len = sizeof(_ext);
+        else if (next_hdr_type == BF_IPPROTO_HIP && len < BF_HIP_MIN_LEN)
+            return -1;
 
         // The entire header must fit, including a terminal extension.
         end = offset + len;
@@ -201,14 +204,27 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
                                sizeof(last_byte))))
             return -1;
 
-        // RFC 6275 section 9.2 requires Payload Proto to be IPPROTO_NONE.
-        if (next_hdr_type == IPPROTO_MH) {
+        // RFC 5533 section 5.2 fixes the Shim6 payload header at eight bytes.
+        if (next_hdr_type == BF_IPPROTO_SHIM6 &&
+            (ext->shim6_flags & BF_SHIM6_PAYLOAD_FLAG)) {
+            if (ext->hdrlen)
+                return -1;
+        } else if (next_hdr_type == IPPROTO_MH) {
             if (ext->nexthdr != IPPROTO_NONE)
                 return -1;
 
             ret = IPPROTO_NONE;
             goto out;
+        } else if (next_hdr_type == BF_IPPROTO_HIP ||
+                   next_hdr_type == BF_IPPROTO_SHIM6) {
+            // Treat HIP and Shim6 control as terminal, regardless of trailing data.
+            ret = next_hdr_type;
+            goto out;
         }
+
+        // Only the IPv6 header can announce Hop-by-Hop Options.
+        if (ext->nexthdr == IPPROTO_HOPOPTS)
+            return -1;
 
         if (next_hdr_type == IPPROTO_FRAGMENT) {
             frag_offset = ext->fragment.offset & BF_IPV6_FRAG_OFFSET_MASK_BE;

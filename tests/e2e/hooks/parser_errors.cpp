@@ -64,6 +64,105 @@ static void drop_unreadable_headers(void **state)
         });
 }
 
+static void ipv6_experimental_protocols(void **state)
+{
+    (void)state;
+
+    const auto base =
+        bft::Ethernet {} / bft::IPv6 {} / bft::IPv6DstOpts {} / bft::TCP {};
+    bf::Chain chain("ipv6_experimental_protocols", BF_HOOK_XDP,
+                    BF_VERDICT_DROP);
+    std::vector<bft::PacketRun> packets;
+    int rule_index = 0;
+
+    for (const uint8_t protocol: {253, 254}) {
+        auto packet = base;
+        auto after_extension = base;
+
+        packet.data[ETH_HLEN + offsetof(struct ipv6hdr, nexthdr)] = protocol;
+        after_extension.data[ETH_HLEN + sizeof(struct ipv6hdr)] = protocol;
+        chain << bf::Rule(
+            BF_VERDICT_ACCEPT,
+            {bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ, {protocol})},
+            bf_counter());
+        packets.push_back({packet, BF_VERDICT_ACCEPT, {{rule_index, 1}}});
+        packets.push_back(
+            {after_extension, BF_VERDICT_ACCEPT, {{rule_index, 1}}});
+        ++rule_index;
+    }
+
+    bft::assert_prog_run(kPacketHooks, chain, packets);
+}
+
+static void ipv6_hip_and_shim6(void **state)
+{
+    (void)state;
+
+    constexpr uint8_t hip_proto = 139;
+    constexpr uint8_t shim6_proto = 140;
+    constexpr size_t next_header = ETH_HLEN + offsetof(struct ipv6hdr, nexthdr);
+    constexpr size_t ext = ETH_HLEN + sizeof(struct ipv6hdr);
+    const auto ipv6 = bft::Ethernet {} / bft::IPv6 {};
+
+    // Reuse the padded extension builder for the common IPv6 header fields.
+    auto hip = ipv6 / bft::IPv6DstOpts {.hdr_ext_len = 4};
+    hip.data[next_header] = hip_proto;
+    hip.data[ext + 3] = 0x21; // HIP version 2 and the required low bit.
+    auto short_hip = hip;
+    short_hip.data[ext + 1] = 3;
+    auto truncated_hip = hip;
+    --truncated_hip.len;
+    auto hip_with_trailing =
+        ipv6 / bft::IPv6DstOpts {.hdr_ext_len = 4} / bft::TCP {};
+    hip_with_trailing.data[next_header] = hip_proto;
+    hip_with_trailing.data[ext + 3] = 0x21;
+
+    auto control = ipv6 / bft::IPv6DstOpts {.hdr_ext_len = 1};
+    control.data[next_header] = shim6_proto;
+    control.data[ext + 3] = 0;
+    auto control_with_trailing =
+        ipv6 / bft::IPv6DstOpts {.hdr_ext_len = 1} / bft::TCP {};
+    control_with_trailing.data[next_header] = shim6_proto;
+
+    auto payload = ipv6 / bft::IPv6DstOpts {} / bft::TCP {};
+    payload.data[next_header] = shim6_proto;
+    payload.data[ext + 2] = 0x80; // Shim6 payload flag.
+    auto invalid_payload =
+        ipv6 / bft::IPv6DstOpts {.hdr_ext_len = 1} / bft::TCP {};
+    invalid_payload.data[next_header] = shim6_proto;
+    invalid_payload.data[ext + 2] = 0x80;
+
+    bft::assert_prog_run(
+        kPacketHooks,
+        bf::Chain("ipv6_hip_shim6", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+            << bf::Rule(BF_VERDICT_ACCEPT,
+                        {bf::Matcher(BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
+                                     {hip_proto}),
+                         bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                     {hip_proto})},
+                        bf_counter())
+            << bf::Rule(BF_VERDICT_ACCEPT,
+                        {bf::Matcher(BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
+                                     {shim6_proto}),
+                         bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                     {shim6_proto})},
+                        bf_counter())
+            << bf::Rule(BF_VERDICT_DROP,
+                        {bf::Matcher(BF_MATCHER_TCP_DPORT, BF_MATCHER_EQ,
+                                     bft_port_be(bft::TCP::kDefaultDport))},
+                        bf_counter()),
+        {
+            {hip, BF_VERDICT_ACCEPT, {{0, 1}}},
+            {control, BF_VERDICT_ACCEPT, {{1, 1}}},
+            {payload, BF_VERDICT_DROP, {{2, 1}}},
+            {short_hip, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {truncated_hip, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {hip_with_trailing, BF_VERDICT_ACCEPT, {{0, 1}}},
+            {control_with_trailing, BF_VERDICT_ACCEPT, {{1, 1}}},
+            {invalid_payload, BF_VERDICT_DROP, {{bft::Error, 1}}},
+        });
+}
+
 static void ipv6_extension_chain(void **state)
 {
     (void)state;
@@ -280,6 +379,8 @@ int main()
 {
     const CMUnitTest tests[] = {
         cmocka_unit_test(drop_unreadable_headers),
+        cmocka_unit_test(ipv6_experimental_protocols),
+        cmocka_unit_test(ipv6_hip_and_shim6),
         cmocka_unit_test(ipv6_extension_chain),
         cmocka_unit_test(skip_transport_header_on_later_fragments),
         cmocka_unit_test(mobility_header_is_terminal),
