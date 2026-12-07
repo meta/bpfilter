@@ -188,12 +188,18 @@ static void assertTupleLogRate(uint64_t rate, bool expire)
     rb = ring_buffer__new(fd, bft_capture_log, &capture, nullptr);
     assert_non_null(rb);
 
-    bft_assert_prog_run("test_tuple_log_rate", BF_HOOK_XDP,
-                        bft::Ethernet() / bft::IPv4 {} / bft::ICMPv4 {},
-                        bft_hook_drop(BF_HOOK_XDP));
-    assert_int_equal(0, ring_buffer__consume(rb));
+    for (const auto &pkt: {
+             bft::Ethernet() / bft::IPv4 {} / bft::ICMPv4 {},
+             bft::Ethernet() / bft::IPv4 {.frag_off = 1} / bft::UDP {},
+             bft::Ethernet() / bft::IPv6 {} / bft::IPv6Fragment {.offset = 1} /
+                 bft::UDP {},
+         }) {
+        bft_assert_prog_run("test_tuple_log_rate", BF_HOOK_XDP, pkt,
+                            bft_hook_drop(BF_HOOK_XDP));
+        assert_int_equal(0, ring_buffer__consume(rb));
+    }
 
-    /* The ignored ICMP packet must not consume the rate-limit interval. */
+    /* Packets without a complete 5-tuple leave the rate interval available. */
     bft_assert_prog_run("test_tuple_log_rate", BF_HOOK_XDP,
                         bft::Ethernet() / bft::IPv4 {} / bft::TCP {},
                         bft_hook_drop(BF_HOOK_XDP));
@@ -204,7 +210,7 @@ static void assertTupleLogRate(uint64_t rate, bool expire)
                         bft_hook_drop(BF_HOOK_XDP));
     assert_int_equal(0, ring_buffer__consume(rb));
     assert_int_equal(1, capture.entries.size());
-    bft_assert_counter_eq("test_tuple_log_rate", 0, 3, -1);
+    bft_assert_counter_eq("test_tuple_log_rate", 0, 5, -1);
 
     if (expire) {
         std::this_thread::sleep_for(std::chrono::nanoseconds(rate));

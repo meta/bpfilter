@@ -37,6 +37,8 @@
     (BF_FLAGS(IPPROTO_HOPOPTS, IPPROTO_ROUTING, IPPROTO_FRAGMENT, IPPROTO_ESP, \
               IPPROTO_AH, IPPROTO_DSTOPTS))
 
+#define _BF_IPV4_FRAG_OFFSET_MASK 0x1fffU
+
 /**
  * @brief Emit a conditional parser error exit.
  *
@@ -188,6 +190,9 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 
     assert(program);
 
+    EMIT(program,
+         BPF_ST_MEM(BPF_H, BPF_REG_10, BF_PROG_CTX_OFF(frag_offset), 0));
+
     /* Keep the EtherType in r7 for meta.l3_proto. A zero size in r4 skips
      * the header read when the EtherType is neither IPv4 nor IPv6. */
     {
@@ -253,10 +258,18 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
         EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
                                   BF_PROG_CTX_OFF(l3_offset)));
         EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_1, BPF_REG_2));
+
         EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_1,
                                   BF_PROG_CTX_OFF(l4_offset)));
         EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_8, BPF_REG_0,
                                   offsetof(struct iphdr, protocol)));
+
+        EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_1, BPF_REG_0,
+                                  offsetof(struct iphdr, frag_off)));
+        EMIT(program, BPF_ALU64_IMM(BPF_AND, BPF_REG_1,
+                                    htobe16(_BF_IPV4_FRAG_OFFSET_MASK)));
+        EMIT(program, BPF_STX_MEM(BPF_H, BPF_REG_10, BPF_REG_1,
+                                  BF_PROG_CTX_OFF(frag_offset)));
     }
 
     {
@@ -334,7 +347,7 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 
 int bf_stub_parse_l4_hdr(struct bf_codegen *program)
 {
-    _clean_bf_jmpctx_ struct bf_jmpctx _ = bf_jmpctx_default();
+    _clean_bf_jmpctx_ struct bf_jmpctx no_header = bf_jmpctx_default();
     int r;
 
     assert(program);
@@ -352,17 +365,21 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
                           BPF_MOV64_IMM(BPF_REG_4, sizeof(struct icmphdr)));
         EMIT_SWICH_OPTION(&swich, IPPROTO_ICMPV6,
                           BPF_MOV64_IMM(BPF_REG_4, sizeof(struct icmp6hdr)));
-        EMIT_SWICH_DEFAULT(
-            &swich, BPF_MOV64_IMM(BPF_REG_4, 0),
-            BPF_ST_MEM(BPF_DW, BPF_REG_10, BF_PROG_CTX_OFF(l4_hdr), 0));
+        EMIT_SWICH_DEFAULT(&swich, BPF_MOV64_IMM(BPF_REG_4, 0));
 
         r = bf_swich_generate(&swich);
         if (r)
             return r;
     }
+    // Only the first fragment can contain the transport header.
+    EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_1, BPF_REG_10,
+                              BF_PROG_CTX_OFF(frag_offset)));
+    EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_1, 0, 1));
+    EMIT(program, BPF_MOV64_IMM(BPF_REG_4, 0));
     EMIT(program,
          BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_4, BF_PROG_CTX_OFF(l4_size)));
-    _ = bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_4, 0, 0));
+    EMIT(program, BPF_ST_MEM(BPF_DW, BPF_REG_10, BF_PROG_CTX_OFF(l4_hdr), 0));
+    no_header = bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_4, 0, 0));
 
     // Call bpf_dynptr_slice()
     EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
@@ -379,7 +396,7 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
     if (r)
         return r;
 
-    // Store the L4 header address into the runtime context
+    // Store the L4 header address into the runtime context.
     EMIT(program,
          BPF_STX_MEM(BPF_DW, BPF_REG_10, BPF_REG_0, BF_PROG_CTX_OFF(l4_hdr)));
 

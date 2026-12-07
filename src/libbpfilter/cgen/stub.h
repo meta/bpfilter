@@ -85,8 +85,8 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program);
  * - The size of the slice to request depends on the L4 protocol ID stored in @c r8
  * - There is no logic to process the L4 header and determine the L5 protocol
  *
- * For unsupported L4 protocols, leave @c r8 unchanged and record that no
- * header slice is available.
+ * Leave @c r8 unchanged when the L4 protocol is unsupported or the packet is
+ * a non-first fragment. Record that no header slice is available.
  *
  * @param program Program to emit instructions into.
  * @return 0 on success, or negative errno value on error.

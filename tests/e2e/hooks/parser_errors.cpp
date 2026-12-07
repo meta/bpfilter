@@ -11,6 +11,20 @@
 #include "Rule.hpp"
 #include "test.hpp"
 
+/* All packet hooks support BPF_PROG_TEST_RUN. */
+static const std::vector<enum bf_hook> kPacketHooks = {
+    BF_HOOK_XDP,
+    BF_HOOK_TC_INGRESS,
+    BF_HOOK_TC_EGRESS,
+    BF_HOOK_NF_PRE_ROUTING,
+    BF_HOOK_NF_LOCAL_IN,
+    BF_HOOK_NF_FORWARD,
+    BF_HOOK_NF_LOCAL_OUT,
+    BF_HOOK_NF_POST_ROUTING,
+    BF_HOOK_CGROUP_SKB_INGRESS,
+    BF_HOOK_CGROUP_SKB_EGRESS,
+};
+
 static void drop_unreadable_headers(void **state)
 {
     (void)state;
@@ -21,13 +35,16 @@ static void drop_unreadable_headers(void **state)
         bft::Ethernet {} / bft::VLAN {} / bft::IPv4 {.ihl = 4};
     auto ipv6 = bft::Ethernet {} / bft::VLAN {} / bft::IPv6 {} / bft::TCP {};
     auto tcp = ipv6;
-    auto ipv6_extension =
+    const auto ipv6_extension =
         bft::Ethernet {} / bft::VLAN {} / bft::IPv6 {} / bft::IPv6HopByHop {};
+    auto ipv6_extension_prefix = ipv6_extension;
+    auto ipv6_short_extension = ipv6_extension;
 
     ipv4.len = ETH_HLEN + bft::VLAN::size() + sizeof(struct iphdr) - 1;
     ipv6.len = ETH_HLEN + bft::VLAN::size() + sizeof(struct ipv6hdr) - 1;
-    ipv6_extension.len =
+    ipv6_extension_prefix.len =
         ETH_HLEN + bft::VLAN::size() + sizeof(struct ipv6hdr) + 1;
+    --ipv6_short_extension.len;
     --tcp.len;
 
     bft::assert_prog_run(
@@ -37,7 +54,11 @@ static void drop_unreadable_headers(void **state)
             {ipv4, BF_VERDICT_DROP, {{bft::Error, 1}}},
             {ipv4_short_ihl, BF_VERDICT_DROP, {{bft::Error, 1}}},
             {ipv6, BF_VERDICT_DROP, {{bft::Error, 1}}},
-            {ipv6_extension, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {ipv6_extension_prefix, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {ipv6_short_extension, BF_VERDICT_DROP, {{bft::Error, 1}}},
+            {ipv6_extension,
+             BF_VERDICT_ACCEPT,
+             {{bft::CounterType::Policy, 1}}},
             {tcp, BF_VERDICT_DROP, {{bft::Error, 1}}},
         });
 }
@@ -78,10 +99,52 @@ static void ipv6_extension_limit(void **state)
         packets);
 }
 
+static void skip_transport_header_on_later_fragments(void **state)
+{
+    (void)state;
+
+    const auto eth = bft::Ethernet {};
+    const auto port = bft_port_be(bft::TCP::kDefaultDport);
+
+    bft::assert_prog_run(
+        kPacketHooks,
+        bf::Chain("later_fragments", BF_HOOK_XDP, BF_VERDICT_DROP)
+            << bf::Rule(
+                   BF_VERDICT_DROP,
+                   {bf::Matcher(BF_MATCHER_TCP_DPORT, BF_MATCHER_EQ, port)},
+                   bf_counter())
+            << bf::Rule(BF_VERDICT_DROP,
+                        {bf::Matcher(BF_MATCHER_TCP_DPORT, BF_MATCHER_EQ, port,
+                                     true)},
+                        bf_counter())
+            << bf::Rule(BF_VERDICT_ACCEPT,
+                        {bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                     {bft::TCP::ip_proto})},
+                        bf_counter()),
+        {
+            {eth / bft::IPv4 {.frag_off = 3} / bft::TCP {},
+             BF_VERDICT_ACCEPT,
+             {{2, 1}}},
+            {eth / bft::IPv6 {} / bft::IPv6Fragment {.offset = 3} / bft::TCP {},
+             BF_VERDICT_ACCEPT,
+             {{2, 1}}},
+            {eth / bft::IPv4 {.frag_off = bft::IPv4::kMoreFragments} /
+                 bft::TCP {},
+             BF_VERDICT_DROP,
+             {{0, 1}}},
+            {eth / bft::IPv6 {} / bft::IPv6Fragment {.more = true} /
+                 bft::TCP {},
+             BF_VERDICT_DROP,
+             {{0, 1}}},
+        });
+}
+
 int main()
 {
-    const CMUnitTest tests[] = {cmocka_unit_test(drop_unreadable_headers),
-                                cmocka_unit_test(ipv6_extension_limit)};
+    const CMUnitTest tests[] = {
+        cmocka_unit_test(drop_unreadable_headers),
+        cmocka_unit_test(ipv6_extension_limit),
+        cmocka_unit_test(skip_transport_header_on_later_fragments)};
 
     return cmocka_run_group_tests(tests, bft_e2e_setup, bft_e2e_teardown);
 }

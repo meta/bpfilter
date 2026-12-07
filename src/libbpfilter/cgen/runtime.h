@@ -153,6 +153,9 @@ struct bf_runtime
     __u8 l3_size;
     __u8 l4_size;
 
+    /** Fragment Offset bits in packet byte order, with flags cleared. */
+    __be16 frag_offset;
+
     /** Offset of the layer 3 protocol header. */
     __u32 bf_aligned(8) l3_offset;
 
