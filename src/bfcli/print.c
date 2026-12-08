@@ -536,6 +536,11 @@ static void _bf_chain_log_l4(const struct bf_log *log)
     struct udphdr *udphdr;
     const char *tcp_flags_str;
 
+    if (log->l4_proto == BF_L4_PROTO_UNKNOWN) {
+        (void)fprintf(stdout, "  Transport : <unknown protocol>\n");
+        return;
+    }
+
     if (!(log->pkt.headers & BF_FLAG(BF_LOG_OPT_TRANSPORT))) {
         (void)fprintf(stdout, "  Transport : <unknown header>\n");
         return;

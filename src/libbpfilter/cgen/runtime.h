@@ -12,9 +12,6 @@
 /** Maximum number of IPv6 extension headers the parsers can walk. */
 #define BF_IPV6_EXT_MAX_CHAIN 12
 
-/** Value outside the protocol byte range when the L4 type is unknown. */
-#define BF_L4_PROTO_UNKNOWN 256
-
 /* Registered IPv6 extension header types missing from Linux UAPI headers. */
 #define BF_IPPROTO_HIP 139
 #define BF_IPPROTO_SHIM6 140

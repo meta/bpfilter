@@ -17,7 +17,7 @@ int bf_pkt_log(struct bf_runtime *ctx, __u32 rule_id, __u8 headers,
 {
     struct bf_log *log;
     __u16 l3_proto = (__u16)(l3_l4_proto >> 16);
-    __u8 l4_proto = (__u8)l3_l4_proto;
+    __u16 l4_proto = (__u16)l3_l4_proto;
 
     log = bpf_ringbuf_reserve(ctx->log_map, sizeof(struct bf_log), 0);
     if (!log)
