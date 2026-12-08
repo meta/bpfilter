@@ -92,7 +92,8 @@ static int _bf_matcher_pkt_load_field(struct bf_codegen *program,
 
 static int _bf_matcher_pkt_prepare_header(struct bf_codegen *program,
                                           enum bf_matcher_type type,
-                                          const struct bf_matcher_meta *meta)
+                                          const struct bf_matcher_meta *meta,
+                                          bool transport_only)
 {
     assert(program);
     assert(meta);
@@ -106,6 +107,9 @@ static int _bf_matcher_pkt_prepare_header(struct bf_codegen *program,
 
         return bf_stub_load_header(program, BF_MATCHER_LAYER_4, BPF_REG_6);
     default:
+        if (transport_only && meta->layer != BF_MATCHER_LAYER_4)
+            return 0;
+
         return bf_stub_load_header(program, meta->layer, BPF_REG_6);
     }
 }
@@ -171,7 +175,7 @@ static int _bf_matcher_pkt_generate_port(struct bf_codegen *program,
     int r;
 
     r = _bf_matcher_pkt_prepare_header(program, bf_matcher_get_type(matcher),
-                                       meta);
+                                       meta, false);
     if (r)
         return r;
 
@@ -276,6 +280,7 @@ static int _bf_matcher_pkt_generate_set(struct bf_codegen *program,
 {
     const struct bf_set *set;
     size_t offset = 0;
+    bool empty_negated_set;
     int r;
 
     assert(program);
@@ -287,8 +292,14 @@ static int _bf_matcher_pkt_generate_set(struct bf_codegen *program,
                         program->runtime.chain->name);
     }
 
+    /* An empty negated set still requires a header for transport keys. */
+    empty_negated_set = bf_set_is_empty(set) && bf_matcher_get_negate(matcher);
+
     if (set->use_trie) {
         const struct bf_matcher_meta *meta = bf_matcher_get_meta(set->key[0]);
+
+        if (empty_negated_set)
+            return 0;
 
         if (!meta) {
             return bf_err_r(-EINVAL, "missing meta for '%s'",
@@ -312,9 +323,13 @@ static int _bf_matcher_pkt_generate_set(struct bf_codegen *program,
                             bf_matcher_type_to_str(type));
         }
 
-        r = _bf_matcher_pkt_prepare_header(program, type, meta);
+        r = _bf_matcher_pkt_prepare_header(program, type, meta,
+                                           empty_negated_set);
         if (r)
             return bf_err_r(r, "failed to load protocol header into BPF_REG_6");
+
+        if (empty_negated_set)
+            continue;
 
         r = bf_stub_stx_payload(program, meta, offset);
         if (r) {
@@ -324,6 +339,9 @@ static int _bf_matcher_pkt_generate_set(struct bf_codegen *program,
 
         offset += meta->hdr_payload_size;
     }
+
+    if (empty_negated_set)
+        return 0;
 
     return bf_set_generate_map_lookup(program, matcher, BF_PROG_SCR_OFF(0));
 }

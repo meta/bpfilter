@@ -291,6 +291,9 @@ static int _bf_cgroup_sock_addr_generate_set(struct bf_codegen *program,
                         program->runtime.chain->name);
     }
 
+    if (bf_set_is_empty(set) && bf_matcher_get_negate(matcher))
+        return 0;
+
     if (set->use_trie) {
         const struct bf_matcher_meta *meta = bf_matcher_get_meta(set->key[0]);
         ssize_t ctx_off = _bf_cgroup_sock_addr_ctx_offset(set->key[0]);

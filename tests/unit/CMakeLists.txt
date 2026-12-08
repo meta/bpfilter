@@ -77,6 +77,10 @@ add_custom_target(unit
 
 bf_add_c_test(unit libbpfilter/bpf.c)
 bf_add_c_test(unit libbpfilter/btf.c)
+bf_add_c_test(unit libbpfilter/cgen/codegen.c)
+target_include_directories(unit.libbpfilter.cgen.codegen PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/external/include
+)
 bf_add_c_test(unit libbpfilter/cgen/handle.c)
 bf_add_c_test(unit libbpfilter/cgen/prog/map.c)
 bf_add_c_test(unit libbpfilter/chain.c)
