@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <bpfilter/bpf.h>
+#include <bpfilter/bpf_types.h>
 #include <bpfilter/chain.h>
 #include <bpfilter/ctx.h>
 #include <bpfilter/helper.h>
@@ -173,9 +174,8 @@ int bf_state_restore(struct bf_lock *lock, struct bf_chain **chain,
                         lock->chain_name);
     }
 
-    if (info.value_size == 0) {
-        return bf_err_r(-EINVAL,
-                        "invalid serialized context size for chain '%s'",
+    if (info.type != BF_BPF_MAP_TYPE_ARRAY || info.max_entries != 1) {
+        return bf_err_r(-EINVAL, "unexpected context map for chain '%s'",
                         lock->chain_name);
     }
 
