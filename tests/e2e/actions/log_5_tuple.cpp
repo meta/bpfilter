@@ -167,6 +167,18 @@ static void rawLoggingUnchanged(void **state)
                                 log.pkt.l4hdr, l4Size);
         }
 
+        const auto fragment = bft::Ethernet() / bft::IPv6 {} /
+                              bft::IPv6Fragment {.offset = 1} /
+                              bft::IPv6DstOpts {};
+        bft_assert_prog_run("test_raw_log", hook, fragment,
+                            bft_hook_drop(hook));
+        assert_int_equal(1, ring_buffer__consume(rb));
+        const auto &log = capture.entries.back();
+        assert_int_equal(BF_LOG_TYPE_PACKET, log.log_type);
+        assert_int_equal(ETH_P_IPV6, log.l3_proto);
+        assert_int_equal(BF_L4_PROTO_UNKNOWN, log.l4_proto);
+        assert_false(log.pkt.headers & BF_FLAG(BF_LOG_OPT_TRANSPORT));
+
         ring_buffer__free(rb);
     }
 }

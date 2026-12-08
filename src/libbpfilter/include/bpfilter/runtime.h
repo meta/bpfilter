@@ -204,6 +204,9 @@ struct bf_log_pkt_5_tuple
     __u16 dport;
 };
 
+/** Value outside the protocol byte range when the L4 protocol is unknown. */
+#define BF_L4_PROTO_UNKNOWN 256
+
 /**
  * @brief Log structure published by a chain when the `log` action is hit.
  *
@@ -226,8 +229,8 @@ struct bf_log
     /** Layer 3 (internet) protocol identifier. */
     __u16 l3_proto;
 
-    /** Layer 4 (transport) protocol identifier. */
-    __u8 l4_proto;
+    /** Layer 4 (transport) protocol identifier or `BF_L4_PROTO_UNKNOWN`. */
+    __u16 l4_proto;
 
     /** Log entry type. */
     __u8 log_type;
