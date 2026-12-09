@@ -7,4 +7,9 @@
 (! ${BFCLI} ruleset set --dry-run --from-str "chain ifindex BF_HOOK_XDP{ifindex=2,ifindex=3} ACCEPT")
 (! ${BFCLI} ruleset set --dry-run --from-str "chain cgpath BF_HOOK_CGROUP_SKB_INGRESS{cgpath=/sys/fs/cgroup,cgpath=/sys/fs/cgroup} ACCEPT")
 (! ${BFCLI} ruleset set --dry-run --from-str "chain family BF_HOOK_NF_LOCAL_IN{family=inet4,family=inet6} ACCEPT")
-(! ${BFCLI} ruleset set --dry-run --from-str "chain priorities BF_HOOK_NF_LOCAL_IN{priorities=1-2,priorities=3-4} ACCEPT")
+(! ${BFCLI} ruleset set --dry-run --from-str "chain priority BF_HOOK_NF_LOCAL_IN{priority=1,priority=3} ACCEPT")
+
+# The Netfilter priority is a single non-zero integer
+(! ${BFCLI} ruleset set --dry-run --from-str "chain priority BF_HOOK_NF_LOCAL_IN{priority=1-2} ACCEPT")
+(! ${BFCLI} ruleset set --dry-run --from-str "chain priority BF_HOOK_NF_LOCAL_IN{priority=0} ACCEPT")
+(! ${BFCLI} ruleset set --dry-run --from-str "chain priority BF_HOOK_XDP{ifindex=2,priority=1} ACCEPT")

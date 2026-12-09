@@ -21,7 +21,7 @@ You need the name of the chain. If you don't remember it, print the ruleset:
             (ip4.saddr) in blocklist
             counters 0 packets 0 bytes
             DROP
-    chain block_ping BF_HOOK_NF_LOCAL_OUT{priorities=101-102} ACCEPT
+    chain block_ping BF_HOOK_NF_LOCAL_OUT{priority=101} ACCEPT
         counters policy 0 packets 0 bytes; error 0 packets 0 bytes
         rule
             ip4.daddr eq 192.0.2.1
@@ -53,7 +53,7 @@ Remove it
 
     $ sudo bfcli chain flush --name block_sources
     $ sudo bfcli ruleset get
-    chain block_ping BF_HOOK_NF_LOCAL_OUT{priorities=101-102} ACCEPT
+    chain block_ping BF_HOOK_NF_LOCAL_OUT{priority=101} ACCEPT
         counters policy 0 packets 0 bytes; error 0 packets 0 bytes
         rule
             ip4.daddr eq 192.0.2.1

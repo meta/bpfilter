@@ -1,7 +1,7 @@
 Hooks
 =====
 
-A hook is the location in the kernel a chain is attached to. It's defined once and for all when the chain is created. The hook options tell bpfilter how to attach the chain: to which interface, which cgroup, or with which Netfilter priorities.
+A hook is the location in the kernel a chain is attached to. It's defined once and for all when the chain is created. The hook options tell bpfilter how to attach the chain: to which interface, which cgroup, or with which Netfilter priority.
 
 Supported hooks
 ---------------
@@ -55,10 +55,10 @@ Hook options
      - N/A
      - N/A
      - Deprecated, bpfilter will automatically attach Netfilter chains to both IPv4 and IPv6 families.
-   * - ``priorities=$INT1-$INT2``
+   * - ``priority=$INT``
      - ``BF_HOOK_NF_*``
      - N/A
-     - ``INT1`` and ``INT2`` are different non-zero integers. Priority values to use when attaching the chain. Two values are required to ensure atomic update of the chain.
+     - ``INT`` is a non-zero positive integer. Priority value to use when attaching the chain. No other BPF program can use the same priority on the same hook. An update attaches the new program with the first free priority among the 16 above ``INT`` for a short time, then with ``INT`` again. If this last step fails, the chain stays attached with the temporary priority, which ``bfcli chain get`` then reports.
 
 Example
 -------
@@ -66,7 +66,7 @@ Example
 .. code-block:: text
 
     chain xdp_filter BF_HOOK_XDP{ifindex=2} ACCEPT
-    chain local_input BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT
+    chain local_input BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT
     chain workload_egress BF_HOOK_CGROUP_SKB_EGRESS{cgpath=/sys/fs/cgroup/my.slice} ACCEPT
 
 If your chain was loaded without hook options, you can provide them to ``bfcli chain attach`` using ``--option``, for example ``--option ifindex=2``.

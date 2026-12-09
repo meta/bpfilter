@@ -8,8 +8,8 @@ make_sandbox
 PIN_DIR=${WORKDIR}/bpf/bpfilter
 
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
-${FROM_NS} ${BFCLI} chain set --from-str "chain chain_mismatch_0 BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT"
-${FROM_NS} ${BFCLI} chain set --from-str "chain chain_mismatch_1 BF_HOOK_NF_LOCAL_IN{priorities=103-104} ACCEPT rule ip4.proto icmp DROP"
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_mismatch_0 BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT"
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_mismatch_1 BF_HOOK_NF_LOCAL_IN{priority=103} ACCEPT rule ip4.proto icmp DROP"
 
 # The pins of chain_mismatch_0 resolve to the objects of chain_mismatch_1, one
 # more at each step

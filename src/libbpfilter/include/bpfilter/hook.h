@@ -148,7 +148,7 @@ struct bf_hookopts
 
     // Netfilter
     unsigned int family;
-    int priorities[2];
+    int priority;
 };
 
 enum bf_hookopts_type
@@ -156,7 +156,7 @@ enum bf_hookopts_type
     BF_HOOKOPTS_IFINDEX,
     BF_HOOKOPTS_CGPATH,
     BF_HOOKOPTS_FAMILY,
-    BF_HOOKOPTS_PRIORITIES,
+    BF_HOOKOPTS_PRIORITY,
     _BF_HOOKOPTS_MAX,
 };
 
