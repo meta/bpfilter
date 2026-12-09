@@ -81,8 +81,8 @@ PY
     bfcli --bpffs-path "$pin_dir" chain flush --name big_tcp
 }
 
-check_big_tcp 'BF_HOOK_NF_LOCAL_OUT{priorities=101-102}' ::1 no 32120
-check_big_tcp 'BF_HOOK_NF_LOCAL_OUT{priorities=101-102}' ::1 yes 32121
+check_big_tcp 'BF_HOOK_NF_LOCAL_OUT{priority=101}' ::1 no 32120
+check_big_tcp 'BF_HOOK_NF_LOCAL_OUT{priority=101}' ::1 yes 32121
 check_big_tcp 'BF_HOOK_TC_INGRESS{ifindex=1}' ::1 yes 32124
 # Loopback uses generic XDP and feeds its transmit buffers into the receive path.
 check_big_tcp 'BF_HOOK_XDP{ifindex=1}' 127.0.0.1 no 32122

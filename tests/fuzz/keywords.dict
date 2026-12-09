@@ -33,7 +33,7 @@
 "ifindex"
 "cgpath"
 "family"
-"priorities"
+"priority"
 
 # Hook option values
 "inet4"
@@ -43,13 +43,13 @@
 "ifindex="
 "cgpath="
 "family="
-"priorities="
+"priority="
 "ifindex=1"
 "ifindex=lo"
 "ifindex=eth0"
 "cgpath=/sys/fs/cgroup"
-"priorities=1-2"
-"priorities=100-200"
+"priority=1"
+"priority=100"
 
 # Matcher operators
 "eq"

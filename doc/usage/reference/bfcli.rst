@@ -127,9 +127,9 @@ Print a chain.
 .. code:: shell
 
     $ # Create a Netfilter chain and print it
-    $ sudo bfcli chain set --from-str "chain my_input_chain BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT"
+    $ sudo bfcli chain set --from-str "chain my_input_chain BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT"
     $ sudo bfcli chain get --name my_input_chain
-      chain my_input_chain BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT
+      chain my_input_chain BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT
           counters policy 1161 packets 149423 bytes; error 0 packets 0 bytes
 
     $ # Print a chain with a large set, eliding the set's content

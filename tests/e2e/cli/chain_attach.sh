@@ -6,7 +6,7 @@
 make_sandbox
 
 ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_0 BF_HOOK_XDP ACCEPT"
-(! ${FROM_NS} ${BFCLI} chain attach --name chain_attach_0 --option family=inet4 --option priorities=101-102)
+(! ${FROM_NS} ${BFCLI} chain attach --name chain_attach_0 --option family=inet4 --option priority=101)
 ${FROM_NS} ${BFCLI} chain get --name chain_attach_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_0
 
@@ -70,8 +70,8 @@ ${FROM_NS} ${BFCLI} chain flush --name chain_attach_csm4_1
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_nf_0 BF_HOOK_NF_LOCAL_IN ACCEPT rule ip4.proto icmp counter DROP"
 ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_nf_1 BF_HOOK_NF_LOCAL_IN ACCEPT"
-${FROM_NS} ${BFCLI} chain attach --name chain_attach_nf_0 --option family=inet4 --option priorities=101-102
-(! ${FROM_NS} ${BFCLI} chain attach --name chain_attach_nf_1 --option family=inet4 --option priorities=101-102)
+${FROM_NS} ${BFCLI} chain attach --name chain_attach_nf_0 --option family=inet4 --option priority=101
+(! ${FROM_NS} ${BFCLI} chain attach --name chain_attach_nf_1 --option family=inet4 --option priority=101)
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_nf_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_nf_1
