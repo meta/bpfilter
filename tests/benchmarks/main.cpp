@@ -370,6 +370,63 @@ BENCHMARK(chain_set__ip4_saddr__x_elem_set)
     ->Arg(1 << 20)
     ->Unit(::benchmark::kMillisecond);
 
+void chain_update_set__1_elem__x_elem_other_set(::benchmark::State &state)
+{
+    const std::string chain_name = "bf_benchmark";
+    const uint32_t nelems = state.range(0);
+    Chain chain(chain_name, BF_HOOK_XDP, BF_VERDICT_ACCEPT);
+
+    // The large set is never updated: only its size should affect the cost.
+    Set large({BF_MATCHER_IP4_SADDR}, "large");
+    for (uint32_t i = 0; i < nelems; ++i)
+        large << uint32ToIp4(i);
+
+    Set small({BF_MATCHER_IP4_DADDR}, "small");
+    small << uint32ToIp4(0);
+
+    chain << large << small;
+    chain << Rule(BF_VERDICT_DROP, std::vector<Matcher> {Matcher::in(large)});
+    chain << Rule(BF_VERDICT_DROP, std::vector<Matcher> {Matcher::in(small)});
+
+    // Each iteration swaps the only element of the small set.
+    Set delta_0({BF_MATCHER_IP4_DADDR}, "small");
+    delta_0 << uint32ToIp4(0);
+    Set delta_1({BF_MATCHER_IP4_DADDR}, "small");
+    delta_1 << uint32ToIp4(1);
+    const auto elem_0 = delta_0.get();
+    const auto elem_1 = delta_1.get();
+
+    if (bf_chain_set(chain.get().get(), nullptr) < 0)
+        throw std::runtime_error("failed to load chain");
+
+    bool swapped = false;
+    for (auto _: state) {
+        const bf_set *to_add = swapped ? elem_0.get() : elem_1.get();
+        const bf_set *to_remove = swapped ? elem_1.get() : elem_0.get();
+
+        if (bf_chain_update_set(chain_name.c_str(), to_add, to_remove) < 0) {
+            state.SkipWithError("failed to update set");
+            break;
+        }
+
+        swapped = !swapped;
+    }
+
+    bft::Program(chain_name).recordCounters(state, false);
+    if (bf_chain_flush(chain_name.c_str()) < 0)
+        state.SkipWithError("failed to flush chain");
+
+    bm::set_flags(state, {.use_set = true, .userspace_only = true});
+    state.SetLabel(std::format(
+        "update 1 element set, other ip4.saddr set has {} elements", nelems));
+}
+
+BENCHMARK(chain_update_set__1_elem__x_elem_other_set)
+    ->Arg(1 << 3)
+    ->Arg(1 << 16)
+    ->Arg(1 << 20)
+    ->Unit(::benchmark::kMillisecond);
+
 void chain_set__1000_ip4_saddr__x_elem_sets_c_l(::benchmark::State &state)
 {
     constexpr uint32_t nrules = 1000;
