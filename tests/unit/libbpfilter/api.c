@@ -69,6 +69,19 @@ static void ruleset_set(void **state)
     // Mismatched list sizes should fail
     assert_ok(bf_list_add_tail(&chains, bft_chain_dummy(false)));
     assert_err(bf_ruleset_set(&chains, &hookopts));
+
+    // Invalid hook options fail before the ruleset is changed
+    {
+        struct bf_chain *chain =
+            bf_list_node_get_data(bf_list_get_head(&chains));
+        _free_bf_hookopts_ struct bf_hookopts *opts = NULL;
+
+        chain->hook = BF_HOOK_NF_LOCAL_IN;
+        assert_ok(bf_hookopts_new(&opts));
+        opts->used_opts |= BF_FLAG(BF_HOOKOPTS_PRIORITY);
+        assert_ok(bf_list_push(&hookopts, (void **)&opts));
+        assert_int_equal(bf_ruleset_set(&chains, &hookopts), -EINVAL);
+    }
 }
 
 static void ruleset_flush(void **state)
@@ -82,10 +95,17 @@ static void ruleset_flush(void **state)
 static void chain_set(void **state)
 {
     _free_bf_chain_ struct bf_chain *chain = bft_chain_dummy(false);
+    struct bf_hookopts hookopts = {
+        .used_opts = BF_FLAG(BF_HOOKOPTS_PRIORITY),
+        .priority = 0,
+    };
 
     (void)state;
 
     assert_err(bf_chain_set(chain, NULL));
+
+    chain->hook = BF_HOOK_NF_LOCAL_IN;
+    assert_int_equal(bf_chain_set(chain, &hookopts), -EINVAL);
 }
 
 static void chain_get(void **state)

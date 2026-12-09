@@ -53,7 +53,8 @@ int bf_ruleset_get(bf_list *chains, bf_list *hookopts);
  * @brief Load a ruleset.
  *
  * The library will flush the whole ruleset and install the chains defined in
- * the provided lists instead.
+ * the provided lists instead. If an installed chain can't be restored, the
+ * operation fails before removing any chain.
  *
  * `hookopts` should contain as many elements as `chains`, so they can be
  * mapped 1 to 1. If a chain shouldn't be attached, the corresponding entry
@@ -191,17 +192,36 @@ int bf_chain_attach(const char *name, const struct bf_hookopts *hookopts);
  * the operation fails. Caller counters remain unchanged. The replacement
  * starts with zero kernel counters.
  *
- * Preparation failures leave the installed chain intact. If pinning or
- * persisting the updated program fails, the previous program is restored,
- * so the installed chain is unchanged. If restoring it fails too, the chain
- * can keep running the updated program, or be detached and leave state that
- * cannot be restored. In that case, `bf_chain_flush()` also fails. Recovery
- * requires manually removing the chain's bpffs directory.
+ * Preparation failures leave the installed chain intact. An attached XDP,
+ * TC, or cgroup chain is then replaced by a single update of its pinned
+ * link, and a chain that is not attached by a single rename of its pinned
+ * program: if it fails, the installed chain is unchanged.
+ *
+ * The kernel doesn't implement `BPF_LINK_UPDATE` for Netfilter links, so a
+ * Netfilter chain needs new links. The new program is attached at the first
+ * free priority among 16 candidates, preferring priorities above the chain's
+ * one and using lower priorities near `INT_MAX`. Both new links are pinned and
+ * published before the old program is detached. A failure before this
+ * publication leaves both old links attached. A packet can be processed by
+ * both programs during a successful update.
+ *
+ * The temporary-priority links commit the update. The new program is then
+ * attached and published at the original priority. If that fails, the update
+ * succeeds at the temporary priority. If the process exits with temporary
+ * pins, both programs can keep filtering. A flush removes these pins. If it
+ * exits between the replacement of `bf_link` and `bf_link_extra`, complete or
+ * reverse the partial publication before restoring the chain. See the chain
+ * lifecycle documentation for the recovery steps. `-EUCLEAN` means a
+ * publication and its rollback both failed. The original program stays active
+ * if the temporary-priority links did not commit. Otherwise, the new program
+ * stays active at the temporary priority. The pins require manual recovery.
  *
  * @param chain Chain to update. Can't be NULL.
  * @return 0 on success, or a negative errno value on failure, including:
  * - `-ENOENT`: no chain found for this name.
  * - `-EINVAL`: `chain` doesn't use the same hook as the existing chain.
+ * - `-EUCLEAN`: publication and its rollback both failed. The link pins
+ *   require manual recovery.
  */
 int bf_chain_update(const struct bf_chain *chain);
 
@@ -217,12 +237,8 @@ int bf_chain_update(const struct bf_chain *chain);
  * The operation borrows both delta sets without modifying them or taking
  * ownership. It edits a private candidate and transfers rule, policy, and
  * error counters before publication. Preparation failures leave the
- * installed chain intact. If pinning or persisting the updated program
- * fails, the previous program is restored, so the installed chain and its
- * counters are unchanged. If restoring it fails too, the chain can keep
- * running the updated program, or be detached and leave state that cannot
- * be restored. In that case, `bf_chain_flush()` also fails. Recovery
- * requires manually removing the chain's bpffs directory.
+ * installed chain intact. Publication and its failures are the ones of
+ * `bf_chain_update()`.
  *
  * @param name Name of the chain containing the set. Can't be NULL.
  * @param to_add Set containing elements to add. The set name and key format
