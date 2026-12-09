@@ -17,6 +17,7 @@ ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_xdp_1 BF_HOOK_XDP 
 ${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_0 --option ifindex=${NS_IFINDEX}
 (! ${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_1 --option ifindex=${NS_IFINDEX})
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+${FROM_NS} ${BFCLI} chain get --name chain_attach_xdp_0 | grep -q "chain chain_attach_xdp_0 BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT"
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_1
 
@@ -27,6 +28,7 @@ ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_tc_1 BF_HOOK_TC_EG
 ${FROM_NS} ${BFCLI} chain attach --name chain_attach_tc_0 --option ifindex=${NS_IFINDEX}
 ${FROM_NS} ${BFCLI} chain attach --name chain_attach_tc_1 --option ifindex=${NS_IFINDEX}
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+${FROM_NS} ${BFCLI} chain get --name chain_attach_tc_0 | grep -q "chain chain_attach_tc_0 BF_HOOK_TC_EGRESS{ifindex=${NS_IFINDEX}} ACCEPT"
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_tc_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_tc_1
 
@@ -38,6 +40,7 @@ ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_cgroup_skb_1 BF_HO
 ${FROM_NS} ${BFCLI} chain attach --name chain_attach_cgroup_skb_0 --option cgpath=${CGROUP_PATH}
 ${FROM_NS} ${BFCLI} chain attach --name chain_attach_cgroup_skb_1 --option cgpath=${CGROUP_PATH}
 (! bash -c "echo \$\$ > ${CGROUP_PATH}/cgroup.procs && exec ping -c 1 -W 0.1 ${NS_IP_ADDR}")
+${FROM_NS} ${BFCLI} chain get --name chain_attach_cgroup_skb_0 | grep -q "chain chain_attach_cgroup_skb_0 BF_HOOK_CGROUP_SKB_INGRESS{cgpath=${CGROUP_PATH}} ACCEPT"
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_cgroup_skb_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_cgroup_skb_1
 
@@ -73,5 +76,6 @@ ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_nf_1 BF_HOOK_NF_LO
 ${FROM_NS} ${BFCLI} chain attach --name chain_attach_nf_0 --option family=inet4 --option priority=101
 (! ${FROM_NS} ${BFCLI} chain attach --name chain_attach_nf_1 --option family=inet4 --option priority=101)
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+${FROM_NS} ${BFCLI} chain get --name chain_attach_nf_0 | grep -q "chain chain_attach_nf_0 BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT"
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_nf_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_nf_1

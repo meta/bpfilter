@@ -167,6 +167,37 @@ static int _bf_link_check(int fd, uint32_t prog_id)
     return info.prog_id == prog_id ? 0 : -EINVAL;
 }
 
+/**
+ * @brief Update the hook options of a restored link from the kernel.
+ *
+ * The priority of a Netfilter link is the one the kernel reports, not the
+ * persisted one: an update that can't attach the chain with its priority
+ * keeps a temporary priority.
+ *
+ * @param link Restored link, with a valid `fd` and its persisted hook
+ *        options. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+static int _bf_link_refresh_hookopts(struct bf_link *link)
+{
+    struct bpf_link_info info;
+    int r;
+
+    assert(link);
+
+    if (bf_hook_to_flavor(link->hook) != BF_FLAVOR_NF)
+        return 0;
+
+    r = bf_bpf_obj_get_info(link->fd, &info, sizeof(info));
+    if (r < 0)
+        return r;
+
+    link->hookopts->priority = info.netfilter.priority;
+    link->hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_PRIORITY);
+
+    return 0;
+}
+
 int bf_link_new_from_pack(struct bf_link **link, int dir_fd, uint32_t prog_id,
                           bf_rpack_node_t node)
 {
@@ -207,6 +238,10 @@ int bf_link_new_from_pack(struct bf_link **link, int dir_fd, uint32_t prog_id,
     r = _bf_link_check(_link->fd, prog_id);
     if (r)
         return bf_err_r(r, "pinned BPF link 'bf_link' doesn't match the chain");
+
+    r = _bf_link_refresh_hookopts(_link);
+    if (r)
+        return bf_err_r(r, "failed to read the hook options of 'bf_link'");
 
     r = bf_bpf_obj_get("bf_link_extra", dir_fd, &_link->fd_extra);
     if (r && r != -ENOENT) {
