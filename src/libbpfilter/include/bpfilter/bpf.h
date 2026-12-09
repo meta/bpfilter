@@ -89,6 +89,58 @@ int bf_bpf_map_get_info(int fd, struct bpf_map_info *info);
 int bf_bpf_obj_pin(const char *path, int fd, int dir_fd);
 
 /**
+ * @brief Get a file descriptor to a BPF program from its ID.
+ *
+ * The kernel requires `CAP_SYS_ADMIN` in the initial user namespace.
+ *
+ * @param id ID of the BPF program.
+ * @param fd On success, contains a valid file descriptor to the program,
+ *        owned by the caller. Unchanged on failure. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+int bf_bpf_prog_get_fd_by_id(uint32_t id, int *fd);
+
+/**
+ * @brief Get a file descriptor to a BPF map from its ID.
+ *
+ * The kernel requires `CAP_SYS_ADMIN` in the initial user namespace.
+ *
+ * @param id ID of the BPF map.
+ * @param fd On success, contains a valid file descriptor to the map, owned
+ *        by the caller. Unchanged on failure. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+int bf_bpf_map_get_fd_by_id(uint32_t id, int *fd);
+
+/**
+ * @brief Bind a BPF map to a BPF program.
+ *
+ * The program holds a reference to the map until it's freed, even if its
+ * bytecode doesn't use the map. The map is then part of the IDs returned by
+ * `bf_bpf_prog_get_map_ids()`. A map can't be unbound.
+ *
+ * @param prog_fd File descriptor of the BPF program.
+ * @param map_fd File descriptor of the BPF map.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+int bf_bpf_prog_bind_map(int prog_fd, int map_fd);
+
+/**
+ * @brief Get the IDs of the maps a BPF program holds.
+ *
+ * The maps are the ones used by the bytecode of the program, followed by
+ * the ones bound with `bf_bpf_prog_bind_map()`.
+ *
+ * @param prog_fd File descriptor of the BPF program.
+ * @param ids On success, array of `*n_ids` map IDs, owned by the caller.
+ *        NULL if the program holds no map. Unchanged on failure. Can't be
+ *        NULL.
+ * @param n_ids On success, number of IDs in `*ids`. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+int bf_bpf_prog_get_map_ids(int prog_fd, uint32_t **ids, uint32_t *n_ids);
+
+/**
  * Get a file descriptor to a BPF object from a path.
  *
  * If @p path is relative, then it is interpreted relative to the directory
