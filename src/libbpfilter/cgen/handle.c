@@ -368,36 +368,6 @@ int bf_handle_get_counter(const struct bf_handle *handle, uint32_t counter_idx,
     return 0;
 }
 
-int bf_handle_set_counter(struct bf_handle *handle, uint32_t counter_idx,
-                          const struct bf_counter *counter)
-{
-    _cleanup_free_ struct bf_counter *percpu = NULL;
-    int num_cpus;
-    int r;
-
-    assert(handle);
-    assert(counter);
-
-    if (!handle->cmap)
-        return bf_err_r(-ENOENT, "handle has no counters map");
-
-    num_cpus = libbpf_num_possible_cpus();
-    if (num_cpus < 0)
-        return bf_err_r(num_cpus, "failed to get number of possible CPUs");
-
-    percpu = calloc(num_cpus, sizeof(*percpu));
-    if (!percpu)
-        return -ENOMEM;
-
-    percpu[0] = *counter;
-
-    r = bf_bpf_map_update_elem(handle->cmap->fd, &counter_idx, percpu, 0);
-    if (r < 0)
-        return bf_err_r(r, "failed to update counters map");
-
-    return 0;
-}
-
 int bf_handle_attach(struct bf_handle *handle, enum bf_hook hook,
                      struct bf_hookopts **hookopts)
 {
@@ -482,36 +452,6 @@ int bf_handle_load_counters(const struct bf_handle *handle,
     if (r) {
         return bf_err_r(r, "failed to load error counters for '%s'",
                         chain->name);
-    }
-
-    return 0;
-}
-
-int bf_handle_copy_counters(const struct bf_handle *src, struct bf_handle *dst,
-                            size_t n_rules)
-{
-    int r;
-
-    assert(src);
-    assert(dst);
-
-    if (!src->cmap || !dst->cmap)
-        return bf_err_r(-ENOENT, "missing counter map for counter transfer");
-
-    // The policy and error counters follow the rule counters.
-    for (uint32_t i = 0; i < n_rules + 2; ++i) {
-        struct bf_counter counter;
-
-        r = bf_handle_get_counter(src, i, &counter);
-        if (r)
-            return bf_err_r(r, "failed to read counter %u", i);
-
-        if (!counter.count && !counter.size)
-            continue;
-
-        r = bf_handle_set_counter(dst, i, &counter);
-        if (r)
-            return bf_err_r(r, "failed to write counter %u", i);
     }
 
     return 0;

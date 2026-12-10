@@ -528,17 +528,15 @@ int bf_chain_attach(const char *name, const struct bf_hookopts *hookopts)
 }
 
 /* The caller holds the chain WRITE lock and owns both chains and old_handle. */
-static int _bf_chain_update(struct bf_lock *lock,
-                            const struct bf_chain *old_chain,
-                            struct bf_handle *old_handle,
-                            struct bf_chain *chain, bool preserve_counters)
+static int _bf_chain_update(struct bf_lock *lock, struct bf_handle *old_handle,
+                            struct bf_chain *chain,
+                            const struct bf_set *changed_set)
 {
     _free_bf_handle_ struct bf_handle *handle = NULL;
     _free_bf_codegen_ struct bf_codegen *codegen = NULL;
     int r;
 
     assert(lock);
-    assert(old_chain);
     assert(old_handle);
     assert(chain);
 
@@ -550,40 +548,37 @@ static int _bf_chain_update(struct bf_lock *lock,
     if (r)
         return bf_err_r(r, "failed to create a generation context");
 
+    /* A set update only changes the map of the changed set: the new program
+     * shares the other maps with the program it replaces. The installed
+     * chain keeps its own map for the changed set, so it's not modified. */
+    if (changed_set) {
+        codegen->old_handle = old_handle;
+        codegen->changed_set = changed_set;
+    }
+
     r = bf_codegen_generate(codegen);
     if (r)
         return bf_err_r(r, "failed to generate replacement bytecode");
-
-    if (preserve_counters && old_handle->lmap) {
-        r = bf_map_dup(&handle->lmap, old_handle->lmap);
-        if (r)
-            return bf_err_r(r, "failed to reuse the log map");
-    }
 
     r = bf_codegen_load(codegen);
     if (r)
         return bf_err_r(r, "failed to load new program");
 
     /* A program only holds the maps its bytecode uses, and a chain whose
-     * logging rules are all disabled generates no bytecode for its log map.
-     * Bind the log map to the program, so a set update that disables these
-     * rules keeps the map and its readers. Binding a map the program already
-     * uses does nothing. */
+     * logging rules are all disabled generates no bytecode for its log and
+     * state maps. Bind them to the program, so a set update that disables
+     * these rules keeps the maps, the readers of the log map, and the
+     * rate-limit state. Binding a map the program already uses does nothing. */
     if (handle->lmap) {
         r = bf_bpf_prog_bind_map(handle->prog_fd, handle->lmap->fd);
         if (r)
             return bf_err_r(r, "failed to bind the log map to the program");
     }
 
-    if (preserve_counters) {
-        if (bf_list_size(&old_chain->rules) != bf_list_size(&chain->rules))
-            return bf_err_r(-EINVAL,
-                            "rule count mismatch for counter transfer");
-
-        r = bf_handle_copy_counters(old_handle, handle,
-                                    bf_list_size(&chain->rules));
+    if (handle->smap) {
+        r = bf_bpf_prog_bind_map(handle->prog_fd, handle->smap->fd);
         if (r)
-            return bf_err_r(r, "failed to transfer counters");
+            return bf_err_r(r, "failed to bind the state map to the program");
     }
 
     r = bf_state_persist(chain, handle,
@@ -638,16 +633,14 @@ int bf_chain_update(const struct bf_chain *chain)
     }
 
     // Code generation updates the chain's derived state in place.
-    return _bf_chain_update(&lock, old_chain, old_handle,
-                            (struct bf_chain *)chain, false);
+    return _bf_chain_update(&lock, old_handle, (struct bf_chain *)chain, NULL);
 }
 
 int bf_chain_update_set(const char *name, const struct bf_set *to_add,
                         const struct bf_set *to_remove)
 {
     _clean_bf_lock_ struct bf_lock lock = bf_lock_default();
-    _free_bf_chain_ struct bf_chain *old_chain = NULL;
-    _free_bf_chain_ struct bf_chain *new_chain = NULL;
+    _free_bf_chain_ struct bf_chain *chain = NULL;
     _free_bf_handle_ struct bf_handle *old_handle = NULL;
     int r;
 
@@ -662,19 +655,17 @@ int bf_chain_update_set(const char *name, const struct bf_set *to_add,
     if (r)
         return r;
 
-    r = bf_state_restore(&lock, &old_chain, &old_handle);
+    r = bf_state_restore(&lock, &chain, &old_handle);
     if (r)
         return r;
 
-    r = bf_chain_new_from_copy(&new_chain, old_chain);
+    // The restored chain is private to this call: edit it in place.
+    r = bf_chain_apply_set_delta(chain, to_add->name, to_add, to_remove);
     if (r)
         return r;
 
-    r = bf_chain_apply_set_delta(new_chain, to_add->name, to_add, to_remove);
-    if (r)
-        return r;
-
-    return _bf_chain_update(&lock, old_chain, old_handle, new_chain, true);
+    return _bf_chain_update(&lock, old_handle, chain,
+                            bf_chain_get_set_by_name(chain, to_add->name));
 }
 
 int bf_chain_flush(const char *name)

@@ -183,20 +183,6 @@ int bf_handle_get_counter(const struct bf_handle *handle, uint32_t counter_idx,
                           struct bf_counter *counter);
 
 /**
- * @brief Set a counter value in the handle's counters map.
- *
- * Writes `counter` into the per-CPU map at `counter_idx` by placing the
- * value in CPU 0's slot and zeroing all other slots.
- *
- * @param handle Handle to write the counter to. Can't be NULL.
- * @param counter_idx Index of the counter to set.
- * @param counter Counter value to write. Can't be NULL.
- * @return 0 on success, or a negative errno value on failure.
- */
-int bf_handle_set_counter(struct bf_handle *handle, uint32_t counter_idx,
-                          const struct bf_counter *counter);
-
-/**
  * @brief Attach the BPF program to a hook.
  *
  * Creates a `bf_link` to attach the program to the specified hook.
@@ -240,14 +226,3 @@ void bf_handle_unload(struct bf_handle *handle);
  */
 int bf_handle_load_counters(const struct bf_handle *handle,
                             struct bf_chain *chain);
-
-/**
- * @brief Transfer rule and chain counters between loaded handles.
- *
- * @param src Source handle. Can't be NULL.
- * @param dst Destination handle with zeroed counters. Can't be NULL.
- * @param n_rules Number of rules, shared by both chains.
- * @return 0 on success, or a negative errno value on failure.
- */
-int bf_handle_copy_counters(const struct bf_handle *src, struct bf_handle *dst,
-                            size_t n_rules);

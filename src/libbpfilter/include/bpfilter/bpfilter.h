@@ -226,10 +226,12 @@ int bf_chain_update(const struct bf_chain *chain);
  * these elements are ignored.
  *
  * The operation borrows both delta sets without modifying them or taking
- * ownership. It edits a private candidate and transfers rule, policy, and
- * error counters before publication. Preparation failures leave the
- * installed chain intact. Publication and its failures are the ones of
- * `bf_chain_update()`.
+ * ownership. The new program gets a new map for the updated set, shared
+ * with the other hash sets using the same key format. It reuses every other
+ * map of the installed program: the other sets, the rule, policy, and error
+ * counters, the log buffer, and the rate-limit state. Preparation failures
+ * leave the installed chain intact. Publication and its failures are the
+ * ones of `bf_chain_update()`.
  *
  * @param name Name of the chain containing the set. Can't be NULL.
  * @param to_add Set containing elements to add. The set name and key format

@@ -254,7 +254,8 @@ int bf_map_new_from_set(struct bf_map **map, const char *name,
  * @brief Get the type of a map from its name.
  *
  * libbpfilter gives a fixed name to the map of each type, and "bf_set_"
- * followed by a 4-digit hexadecimal index to set maps.
+ * followed by 8 hexadecimal digits to set maps: the position of the first
+ * set stored in the map among the sets of the chain.
  *
  * @param name Name of the map. Can't be NULL.
  * @param type On success, type of the map. Unchanged on failure. Can't be
@@ -282,8 +283,8 @@ static int _bf_map_type_from_name(const char *name, enum bf_map_type *type)
     } else if (bf_streq(name, BF_HOOKOPTS_MAP_NAME)) {
         *type = BF_MAP_TYPE_HOOKOPTS;
     } else if (bf_strneq(name, BF_SET_MAP_PREFIX, prefix_len) &&
-               strlen(name + prefix_len) == 4 &&
-               strspn(name + prefix_len, "0123456789abcdef") == 4) {
+               strlen(name + prefix_len) == 8 &&
+               strspn(name + prefix_len, "0123456789abcdef") == 8) {
         *type = BF_MAP_TYPE_SET;
     } else {
         return -EINVAL;
@@ -327,6 +328,19 @@ int bf_map_new_from_id(struct bf_map **map, uint32_t id)
     *map = TAKE_PTR(_map);
 
     return 0;
+}
+
+bool bf_map_fits_set(const struct bf_map *map, const struct bf_set *set,
+                     size_t n_elems, size_t value_size)
+{
+    assert(map);
+    assert(set);
+
+    return map->type == BF_MAP_TYPE_SET &&
+           map->bpf_type == (set->use_trie ? BF_BPF_MAP_TYPE_LPM_TRIE :
+                                             BF_BPF_MAP_TYPE_HASH) &&
+           map->key_size == set->elem_size && map->value_size == value_size &&
+           map->n_elems == n_elems;
 }
 
 int bf_map_dup(struct bf_map **map, const struct bf_map *src)

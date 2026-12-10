@@ -276,7 +276,7 @@ If you want to modify the hook options, use ``bfcli chain set`` instead.
 ``chain update-set``
 ~~~~~~~~~~~~~~~~~~~~
 
-Atomically update the content of a named set in a chain using delta operations. This is more efficient than replacing the entire chain when you only need to modify set membership. Counters are preserved across the update.
+Atomically update the content of a named set in a chain using delta operations. This is more efficient than replacing the entire chain when you only need to modify set membership: only the BPF map of the updated set is created again, together with the sets sharing its key format if it's a hash set. The other sets, the counters, the log buffer, and the rate-limit state of ``log ... every`` are kept as they are.
 
 Sets can grow without limit through ``update-set``. To provision room upfront for a known number of elements, define the set with ``min-size`` (see :doc:`sets`).
 

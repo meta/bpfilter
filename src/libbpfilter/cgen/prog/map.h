@@ -111,6 +111,19 @@ int bf_map_new_from_set(struct bf_map **map, const char *name,
 int bf_map_new_from_id(struct bf_map **map, uint32_t id);
 
 /**
+ * @brief Check if a map has the geometry of the map created for a set group.
+ *
+ * @param map Map to check. Can't be NULL.
+ * @param set First set of the group. Can't be NULL.
+ * @param n_elems Capacity of the group's map.
+ * @param value_size Value size of the group's map.
+ * @return True if `bf_map_new_from_set()` would create a map with the same
+ *         type, key size, value size, and capacity, false otherwise.
+ */
+bool bf_map_fits_set(const struct bf_map *map, const struct bf_set *set,
+                     size_t n_elems, size_t value_size);
+
+/**
  * @brief Create a new map object referring to the same BPF map as `src`.
  *
  * The new object has its own file descriptor: the caller owns it and must
