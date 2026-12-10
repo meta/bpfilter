@@ -344,3 +344,82 @@ chain_output=$(${FROM_NS} ${BFCLI} chain get --name test_failed)
 echo "$chain_output" | grep -q "10.0.0.2"
 (! echo "$chain_output" | grep -q "10.0.0.1")
 ${FROM_NS} ${BFCLI} chain flush --name test_failed
+
+# Sets with the same key share one map: emptying and refilling one of them
+# creates the map again, and every rule keeps matching its own set
+${FROM_NS} ${BFCLI} chain set --from-str "chain test_shared BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
+    set a (ip4.saddr) in { 10.0.0.1 }
+    set s (ip4.saddr) in { ${HOST_IP_ADDR} }
+    set b (ip4.saddr) in { ${HOST_IP_ADDR} }
+    rule ip4.proto icmp (ip4.saddr) in s counter DROP
+    rule ip4.proto icmp (ip4.saddr) in b counter DROP
+"
+test "$(chain_map_ids test_shared bf_set_ | wc -l)" = "1"
+(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+test "$(get_counter test_shared 0)" = "1"
+${FROM_NS} ${BFCLI} chain update-set --name test_shared --set-name s --remove ${HOST_IP_ADDR}
+(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+test "$(get_counter test_shared 0)" = "1"
+test "$(get_counter test_shared 1)" = "1"
+${FROM_NS} ${BFCLI} chain update-set --name test_shared --set-name s --add ${HOST_IP_ADDR}
+(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+test "$(get_counter test_shared 0)" = "2"
+test "$(get_counter test_shared 1)" = "1"
+${FROM_NS} ${BFCLI} chain flush --name test_shared
+
+# A set update only creates the map of the updated set: the other maps are
+# reused, whatever sets are empty before or after the update
+reused_maps() {
+    chain_maps test_reuse | grep -E '^bf_(set_0000000[123]|cmap|lmap|smap) '
+}
+
+maps_reused() {
+    test "$(reused_maps)" = "${REUSED_MAPS}"
+    (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+}
+
+${FROM_NS} ${BFCLI} chain set --from-str "chain test_reuse BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
+    set e (ip4.saddr) in {}
+    set c (ip4.daddr) in { ${NS_IP_ADDR} }
+    rule (ip4.saddr) in e counter ACCEPT
+    rule ip4.proto icmp (ip4.daddr) in c log internet every 1s counter DROP
+    rule (ip4.snet) in { 10.1.0.0/16 } counter ACCEPT
+    rule (tcp.sport) in { 1 } counter ACCEPT
+"
+REUSED_MAPS=$(reused_maps)
+test "$(echo "${REUSED_MAPS}" | wc -l)" = "6"
+test "$(chain_map_ids test_reuse bf_set_ | wc -l)" = "3"
+PROG_ID=$(chain_prog_id test_reuse)
+
+${FROM_NS} ${BFCLI} chain update-set --name test_reuse --set-name e --add 192.0.2.1
+test "$(chain_map_ids test_reuse bf_set_ | wc -l)" = "4"
+test "$(chain_prog_id test_reuse)" != "${PROG_ID}"
+maps_reused
+E_MAP_ID=$(chain_map_ids test_reuse bf_set_00000000)
+
+${FROM_NS} ${BFCLI} chain update-set --name test_reuse --set-name e --add 192.0.2.2
+test "$(chain_map_ids test_reuse bf_set_00000000)" != "${E_MAP_ID}"
+maps_reused
+
+${FROM_NS} ${BFCLI} chain update-set --name test_reuse --set-name e --remove 192.0.2.1 --remove 192.0.2.2
+test "$(chain_map_ids test_reuse bf_set_ | wc -l)" = "3"
+maps_reused
+test "$(get_counter test_reuse 1)" = "3"
+${FROM_NS} ${BFCLI} chain flush --name test_reuse
+
+# The log buffer, rate-limit state, and an unchanged set map survive an update
+# that disables their only rule
+${FROM_NS} ${BFCLI} chain set --from-str "chain test_state BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
+    set s (ip4.saddr) in { ${HOST_IP_ADDR} }
+    set d (ip4.daddr) in { ${NS_IP_ADDR} }
+    rule ip4.proto icmp (ip4.saddr) in s (ip4.daddr) in d log internet every 1s counter DROP
+"
+STATE_MAPS=$(chain_maps test_state | grep -E '^bf_(lmap|smap|set_00000001) ')
+test "$(echo "${STATE_MAPS}" | wc -l)" = "3"
+${FROM_NS} ${BFCLI} chain update-set --name test_state --set-name s --remove ${HOST_IP_ADDR}
+ping -c 1 -W 0.1 ${NS_IP_ADDR}
+test "$(chain_maps test_state | grep -E '^bf_(lmap|smap|set_00000001) ')" = "${STATE_MAPS}"
+${FROM_NS} ${BFCLI} chain update-set --name test_state --set-name s --add ${HOST_IP_ADDR}
+(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+test "$(chain_maps test_state | grep -E '^bf_(lmap|smap|set_00000001) ')" = "${STATE_MAPS}"
+${FROM_NS} ${BFCLI} chain flush --name test_state

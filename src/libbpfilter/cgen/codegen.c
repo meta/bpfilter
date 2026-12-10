@@ -101,6 +101,13 @@ struct bf_set_group
      * Never empty. */
     bf_list sets;
 
+    /** Position of the group's first set among all the sets of the chain:
+     * named sets in chain order, then anonymous sets in rule and matcher
+     * order. Empty sets and sets of disabled rules are counted, so the
+     * ordinal of a set doesn't depend on the content of the other sets. It
+     * names the group's map. */
+    uint32_t ordinal;
+
     /** Backing BPF map. Populated during `bf_codegen_load()`; the map is
      * owned by `bf_codegen->handle->sets`. */
     struct bf_map *map;
@@ -160,7 +167,8 @@ _bf_codegen_find_set_group(const struct bf_codegen *program,
 }
 
 static int _bf_codegen_add_set_to_group(struct bf_codegen *program,
-                                        const struct bf_set *set)
+                                        const struct bf_set *set,
+                                        uint32_t ordinal)
 {
     _free_bf_set_group_ struct bf_set_group *group = NULL;
     int r;
@@ -194,6 +202,8 @@ static int _bf_codegen_add_set_to_group(struct bf_codegen *program,
     if (r)
         return bf_err_r(r, "failed to allocate set group");
 
+    group->ordinal = ordinal;
+
     r = bf_list_add_tail(&group->sets, (void *)set);
     if (r)
         return bf_err_r(r, "failed to seed set group");
@@ -207,13 +217,16 @@ static int _bf_codegen_add_set_to_group(struct bf_codegen *program,
 
 static int _bf_codegen_build_set_groups(struct bf_codegen *program)
 {
+    uint32_t ordinal = 0;
+
     assert(program);
 
     bf_list_clean(&program->set_groups);
     program->set_groups = bf_list_default(_bf_set_group_free, NULL);
 
     bf_hashset_foreach (&program->runtime.chain->sets, set_node) {
-        int r = _bf_codegen_add_set_to_group(program, set_node->data);
+        int r =
+            _bf_codegen_add_set_to_group(program, set_node->data, ordinal++);
         if (r)
             return r;
     }
@@ -234,7 +247,7 @@ static int _bf_codegen_build_set_groups(struct bf_codegen *program)
             if (!bf_set_is_anonymous(set))
                 continue;
 
-            r = _bf_codegen_add_set_to_group(program, set);
+            r = _bf_codegen_add_set_to_group(program, set, ordinal++);
             if (r)
                 return r;
         }
@@ -1002,12 +1015,19 @@ static int _bf_codegen_load_counters_map(struct bf_codegen *program)
 
     assert(program);
 
-    r = bf_map_new(&program->handle->cmap, BF_COUNTER_MAP_NAME,
-                   BF_MAP_TYPE_COUNTERS, sizeof(uint32_t),
-                   sizeof(struct bf_counter),
-                   bf_codegen_error_counter_idx(program) + 1);
-    if (r)
-        return bf_err_r(r, "failed to create the counters bf_map object");
+    // A set update doesn't change the rules: keep counting in the same map.
+    if (program->old_handle && program->old_handle->cmap) {
+        r = bf_map_dup(&program->handle->cmap, program->old_handle->cmap);
+        if (r)
+            return bf_err_r(r, "failed to reuse the counters map");
+    } else {
+        r = bf_map_new(&program->handle->cmap, BF_COUNTER_MAP_NAME,
+                       BF_MAP_TYPE_COUNTERS, sizeof(uint32_t),
+                       sizeof(struct bf_counter),
+                       bf_codegen_error_counter_idx(program) + 1);
+        if (r)
+            return bf_err_r(r, "failed to create the counters bf_map object");
+    }
 
     r = _bf_codegen_fixup(program, BF_FIXUP_TYPE_COUNTERS_MAP_FD);
     if (r)
@@ -1022,11 +1042,18 @@ static int _bf_codegen_load_log_map(struct bf_codegen *program)
 
     assert(program);
 
+    /* Reuse the log map even if the chain doesn't log anymore: its readers
+     * keep their stream when a set update enables a logging rule again. */
+    if (program->old_handle && program->old_handle->lmap) {
+        r = bf_map_dup(&program->handle->lmap, program->old_handle->lmap);
+        if (r)
+            return bf_err_r(r, "failed to reuse the log map");
+    }
+
     // Do not create a log map if it's unused in the chain
     if (!(program->runtime.chain->flags & BF_FLAG(BF_CHAIN_LOG)))
         return 0;
 
-    // The handle might already reuse the log map of the program it replaces
     if (!program->handle->lmap) {
         r = bf_map_new(&program->handle->lmap, BF_LOG_MAP_NAME, BF_MAP_TYPE_LOG,
                        0, 0, _BF_LOG_MAP_SIZE);
@@ -1048,6 +1075,14 @@ static int _bf_codegen_load_state_map(struct bf_codegen *program)
 
     assert(program);
 
+    /* A set update doesn't change the rules: keep their rate-limit state,
+     * even if the chain has no enabled rate-limited rule anymore. */
+    if (program->old_handle && program->old_handle->smap) {
+        r = bf_map_dup(&program->handle->smap, program->old_handle->smap);
+        if (r)
+            return bf_err_r(r, "failed to reuse the state map");
+    }
+
     if (!(program->runtime.chain->flags & BF_FLAG(BF_CHAIN_LOG_RATELIMIT)))
         return 0;
 
@@ -1055,10 +1090,13 @@ static int _bf_codegen_load_state_map(struct bf_codegen *program)
     if (n_rules == 0)
         return 0;
 
-    r = bf_map_new(&program->handle->smap, BF_STATE_MAP_NAME, BF_MAP_TYPE_STATE,
-                   sizeof(uint32_t), n_rules * sizeof(struct bf_rule_state), 1);
-    if (r)
-        return bf_err_r(r, "failed to create the state bf_map object");
+    if (!program->handle->smap) {
+        r = bf_map_new(&program->handle->smap, BF_STATE_MAP_NAME,
+                       BF_MAP_TYPE_STATE, sizeof(uint32_t),
+                       n_rules * sizeof(struct bf_rule_state), 1);
+        if (r)
+            return bf_err_r(r, "failed to create the state bf_map object");
+    }
 
     r = _bf_codegen_fixup(program, BF_FIXUP_TYPE_STATE_MAP_FD);
     if (r)
@@ -1075,6 +1113,61 @@ static uint64_t _bf_dedup_hash(const void *data, void *ctx)
 static bool _bf_dedup_equal(const void *lhs, const void *rhs, void *ctx)
 {
     return memcmp(lhs, rhs, *(const size_t *)ctx) == 0;
+}
+
+/**
+ * @brief Find the map of the replaced program that a set group can reuse.
+ *
+ * During a set update, only the changed set differs from the chain of the
+ * replaced program. A group's map is reused unless:
+ * - The group contains the changed set, or would contain it if it was not
+ *   empty: the content of the map changes.
+ * - The replaced program has no map for the group, or its map doesn't have
+ *   the expected geometry.
+ *
+ * @param program Codegen context. Can't be NULL.
+ * @param group Set group to find a map for. Can't be NULL.
+ * @param name Name of the group's map. Can't be NULL.
+ * @param n_elems Capacity expected from the map.
+ * @param value_size Value size expected from the map.
+ * @return Map of the replaced program, or NULL if a map must be created.
+ */
+static const struct bf_map *
+_bf_codegen_reusable_set_map(const struct bf_codegen *program,
+                             const struct bf_set_group *group, const char *name,
+                             size_t n_elems, size_t value_size)
+{
+    const struct bf_set *head;
+    const struct bf_set *changed;
+
+    assert(program);
+    assert(group);
+    assert(name);
+
+    if (!program->old_handle)
+        return NULL;
+
+    head = bf_list_node_get_data(bf_list_get_head(&group->sets));
+    changed = program->changed_set;
+
+    // A trie set is the sole member of its group.
+    if (head == changed || (!head->use_trie && !changed->use_trie &&
+                            bf_set_same_key(head, changed)))
+        return NULL;
+
+    bf_list_foreach (&program->old_handle->sets, map_node) {
+        const struct bf_map *map = bf_list_node_get_data(map_node);
+
+        if (!bf_streq(map->name, name))
+            continue;
+
+        if (!bf_map_fits_set(map, head, n_elems, value_size))
+            return NULL;
+
+        return map;
+    }
+
+    return NULL;
 }
 
 /**
@@ -1114,7 +1207,6 @@ static bool _bf_dedup_equal(const void *lhs, const void *rhs, void *ctx)
 static int _bf_codegen_load_sets_maps(struct bf_codegen *new_prog)
 {
     char name[BPF_OBJ_NAME_LEN];
-    size_t map_idx = 0;
     int r;
 
     assert(new_prog);
@@ -1142,6 +1234,7 @@ static int _bf_codegen_load_sets_maps(struct bf_codegen *new_prog)
         size_t n_map_elems = 0;
         _free_bf_map_ struct bf_map *new_map = NULL;
         struct bf_map *map_ref;
+        const struct bf_map *old_map;
 
         /* Upper-bound the set capacity to avoid incremental rehashing, and
          * size the BPF map so every set is guaranteed room for
@@ -1152,6 +1245,27 @@ static int _bf_codegen_load_sets_maps(struct bf_codegen *new_prog)
 
             n_total_elems += bf_hashset_size(&set->elems);
             n_map_elems += bf_max(set->min_size, bf_hashset_size(&set->elems));
+        }
+
+        /* The name doesn't depend on the content of the other sets, so an
+         * unchanged group finds its map in the program to replace. */
+        (void)snprintf(name, BPF_OBJ_NAME_LEN, BF_SET_MAP_PREFIX "%08x",
+                       group->ordinal);
+
+        old_map = _bf_codegen_reusable_set_map(new_prog, group, name,
+                                               n_map_elems, value_size);
+        if (old_map) {
+            r = bf_map_dup(&new_map, old_map);
+            if (r)
+                return bf_err_r(r, "failed to reuse set map '%s'", name);
+
+            map_ref = new_map;
+            r = bf_list_push(&new_prog->handle->sets, (void **)&new_map);
+            if (r)
+                return r;
+            group->map = map_ref;
+
+            continue;
         }
 
         r = bf_hashset_reserve(&unique_elements, n_total_elems);
@@ -1200,9 +1314,6 @@ static int _bf_codegen_load_sets_maps(struct bf_codegen *new_prog)
         }
 
         // Create the BPF map from the computed keys and values.
-        (void)snprintf(name, BPF_OBJ_NAME_LEN, BF_SET_MAP_PREFIX "%04x",
-                       (uint16_t)map_idx++);
-
         r = bf_map_new_from_set(&new_map, name, key_set, n_map_elems,
                                 value_size);
         if (r)
