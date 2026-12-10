@@ -9,7 +9,7 @@ Global options
 The following options apply to all ``bfcli`` commands and must be specified before the object and action arguments.
 
 - ``--bpffs-path BPFFS_PATH``: path to the BPF filesystem directory. Defaults to ``/sys/fs/bpf``. bpfilter pins BPF objects under a ``bpfilter`` subdirectory at this path.
-- ``--with-bpf-token``: associate a BPF token to every ``bpf()`` system call. Required when running in user namespaces. The token is created from the bpffs at ``--bpffs-path``. Only supported for kernel v6.9+.
+- ``--with-bpf-token``: associate a BPF token to every ``bpf()`` system call. Required when running in user namespaces. The token is created from the bpffs at ``--bpffs-path``. Only supported for kernel v6.9+. In a user namespace, a chain can be created, but not read, updated, or removed: bpfilter finds the program and the maps of a chain by ID, which requires ``CAP_SYS_ADMIN`` in the initial user namespace.
 - ``--verbose VERBOSE_FLAG``: enable verbose output. Can be specified multiple times. Supported values:
 
   - ``debug``: enable debug logs.

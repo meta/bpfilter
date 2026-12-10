@@ -7,6 +7,8 @@
 
 #include <linux/bpf.h>
 
+#include <stdbool.h>
+
 #include <bpfilter/core/list.h>
 #include <bpfilter/dump.h>
 #include <bpfilter/hook.h>
@@ -59,6 +61,17 @@ struct bf_handle
      * per rule. NULL if the chain has no logging rules. */
     struct bf_map *smap;
 
+    /** Context map, holding the serialized chain. It's bound to the program,
+     * so it lives as long as the program and is found from it. NULL until
+     * the chain is persisted. */
+    struct bf_map *ctx;
+
+    /** Hook options map, holding the serialized hook options of an attached
+     * chain. It's bound to the program when the chain is attached, as the
+     * kernel doesn't report every hook option of a link. NULL if the chain
+     * is not attached. */
+    struct bf_map *hookopts;
+
     /** List of set maps. Contains at most one map for each unique key
      * format. */
     bf_list sets;
@@ -77,16 +90,41 @@ struct bf_handle
 int bf_handle_new(struct bf_handle **handle, const char *prog_name);
 
 /**
- * @brief Allocate and initialize a bf_handle from serialized data.
+ * @brief Allocate and initialize a handle from the pins of a chain.
  *
- * @param handle `bf_handle` object to allocate and initialize. Can't be NULL.
- * @param lock Lock providing the chain directory file descriptor of the
- *        pinned objects. Must hold a valid `chain_fd`. Can't be NULL.
- * @param node Node containing the serialized handle data.
- * @return 0 on success, or a negative errno value on failure.
+ * An attached chain only pins its link, a chain that isn't attached only
+ * pins its program. The program is found from the pinned link if there is
+ * one, from its own pin otherwise. The maps are the ones the program holds:
+ * the maps its bytecode uses, and the context and hook options maps bound
+ * to it.
+ *
+ * The link is not restored, as the hook options can't be read without the
+ * chain's hook: see `bf_handle_restore_link()`.
+ *
+ * @param handle `bf_handle` object to allocate and initialize. On failure,
+ *        `*handle` is unchanged. Can't be NULL.
+ * @param lock Lock providing the chain directory file descriptor to restore
+ *        the handle from. Must hold a valid `chain_fd`. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure. `-ENOENT` if
+ *         the directory contains no pinned link or program.
  */
-int bf_handle_new_from_pack(struct bf_handle **handle, struct bf_lock *lock,
-                            bf_rpack_node_t node);
+int bf_handle_new_from_pin(struct bf_handle **handle, struct bf_lock *lock);
+
+/**
+ * @brief Restore the link of a handle from the pins of a chain.
+ *
+ * @param handle Handle created by `bf_handle_new_from_pin()`. Can't be NULL.
+ * @param lock Lock providing the chain directory file descriptor to restore
+ *        the link from. Must hold a valid `chain_fd`. Can't be NULL.
+ * @param hook Hook of the chain.
+ * @param hookopts Hook options persisted with the chain. The link takes
+ *        ownership of `*hookopts` on success, and sets it to NULL. Can't be
+ *        NULL. `*hookopts` is NULL if the chain is not attached.
+ * @return 0 on success, including if the chain is not attached, or a
+ *         negative errno value on failure.
+ */
+int bf_handle_restore_link(struct bf_handle *handle, struct bf_lock *lock,
+                           enum bf_hook hook, struct bf_hookopts **hookopts);
 
 /**
  * @brief Free a `bf_handle` object.
@@ -100,15 +138,6 @@ int bf_handle_new_from_pack(struct bf_handle **handle, struct bf_lock *lock,
 void bf_handle_free(struct bf_handle **handle);
 
 /**
- * @brief Serialize a bf_handle.
- *
- * @param handle Handle to serialize. Can't be NULL.
- * @param pack bf_wpack_t object to serialize the handle into. Can't be NULL.
- * @return 0 on success, or a negative error value on failure.
- */
-int bf_handle_pack(const struct bf_handle *handle, bf_wpack_t *pack);
-
-/**
  * @brief Dump the content of a `bf_handle` object.
  *
  * @param handle `bf_handle` object to dump. Can't be NULL.
@@ -117,17 +146,19 @@ int bf_handle_pack(const struct bf_handle *handle, bf_wpack_t *pack);
 void bf_handle_dump(const struct bf_handle *handle, prefix_t *prefix);
 
 /**
- * @brief Pin the BPF objects to the filesystem.
+ * @brief Pin the object a chain is restored from.
  *
- * Pins the program and all maps/link to the chain directory referenced by
- * `lock`. The link is only pinned if the program is attached.
+ * The link is pinned if the handle is attached, the program otherwise. The
+ * maps are never pinned.
  *
- * @param handle Handle containing the BPF objects to pin. Can't be NULL.
- * @param lock Lock providing the chain directory file descriptor. Must hold a
- *        valid `chain_fd`. Can't be NULL.
+ * @param handle Handle to pin. Can't be NULL.
+ * @param lock Lock providing the chain directory file descriptor to pin the
+ *        objects into. Must hold a valid `chain_fd`. Can't be NULL.
+ * @param replace If true, the object atomically replaces the pinned one:
+ *        it is pinned to a temporary name, then renamed.
  * @return 0 on success, or a negative errno value on failure.
  */
-int bf_handle_pin(struct bf_handle *handle, struct bf_lock *lock);
+int bf_handle_pin(struct bf_handle *handle, struct bf_lock *lock, bool replace);
 
 /**
  * @brief Unpin the BPF objects from the filesystem.

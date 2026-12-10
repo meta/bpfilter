@@ -26,6 +26,11 @@
 
 #include "core/lock.h"
 
+/* Temporary names used to replace the pinned links. Only a Netfilter chain
+ * replaces its links on update: the other chains update the link they keep. */
+#define _BF_LINK_TMP_PIN_NAME BF_LINK_PIN_NAME "_tmp"
+#define _BF_LINK_EXTRA_TMP_PIN_NAME BF_LINK_EXTRA_PIN_NAME "_tmp"
+
 /// Number of priorities tried to attach a Netfilter program temporarily.
 #define _BF_LINK_NF_TMP_PRIORITIES 16
 
@@ -168,49 +173,46 @@ static int _bf_link_check(int fd, uint32_t prog_id)
 }
 
 /**
- * @brief Update the hook options of a restored link from the kernel.
+ * @brief Update restored hook options from the kernel.
  *
  * The priority of a Netfilter link is the one the kernel reports, not the
  * persisted one: an update that can't attach the chain with its priority
  * keeps a temporary priority.
  *
- * @param link Restored link, with a valid `fd` and its persisted hook
- *        options. Can't be NULL.
+ * @param fd File descriptor of the restored link.
+ * @param hook Hook the link is attached to.
+ * @param hookopts Persisted hook options of the link. Can't be NULL.
  * @return 0 on success, or a negative errno value on failure.
  */
-static int _bf_link_refresh_hookopts(struct bf_link *link)
+static int _bf_link_refresh_hookopts(int fd, enum bf_hook hook,
+                                     struct bf_hookopts *hookopts)
 {
     struct bpf_link_info info;
     int r;
 
-    assert(link);
+    assert(hookopts);
 
-    if (bf_hook_to_flavor(link->hook) != BF_FLAVOR_NF)
+    if (bf_hook_to_flavor(hook) != BF_FLAVOR_NF)
         return 0;
 
-    r = bf_bpf_obj_get_info(link->fd, &info, sizeof(info));
+    r = bf_bpf_obj_get_info(fd, &info, sizeof(info));
     if (r < 0)
         return r;
 
-    link->hookopts->priority = info.netfilter.priority;
-    link->hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_PRIORITY);
+    hookopts->priority = info.netfilter.priority;
+    hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_PRIORITY);
 
     return 0;
 }
 
-int bf_link_new_from_pack(struct bf_link **link, int dir_fd, uint32_t prog_id,
-                          bf_rpack_node_t node)
+int bf_link_new_from_pin(struct bf_link **link, int dir_fd, enum bf_hook hook,
+                         uint32_t prog_id, struct bf_hookopts **hookopts)
 {
     _free_bf_link_ struct bf_link *_link = NULL;
-    _cleanup_free_ char *name = NULL;
-    bf_rpack_node_t child;
     int r;
 
     assert(link);
-
-    r = bf_rpack_kv_str(node, "name", &name);
-    if (r)
-        return bf_rpack_key_err(r, "bf_link.name");
+    assert(hookopts);
 
     _link = calloc(1, sizeof(*_link));
     if (!_link)
@@ -218,32 +220,27 @@ int bf_link_new_from_pack(struct bf_link **link, int dir_fd, uint32_t prog_id,
 
     _link->fd = -1;
     _link->fd_extra = -1;
-    bf_strncpy(_link->name, BPF_OBJ_NAME_LEN, name);
+    _link->hook = hook;
+    bf_strncpy(_link->name, BPF_OBJ_NAME_LEN, BF_LINK_PIN_NAME);
 
-    r = bf_rpack_kv_enum(node, "hook", &_link->hook, 0, _BF_HOOK_MAX);
-    if (r)
-        return bf_rpack_key_err(r, "bf_link.hook");
-
-    r = bf_rpack_kv_node(node, "hookopts", &child);
-    if (r)
-        return bf_rpack_key_err(r, "bf_link.hookopts");
-    r = bf_hookopts_new_from_pack(&_link->hookopts, child);
+    r = bf_bpf_obj_get(BF_LINK_PIN_NAME, dir_fd, &_link->fd);
     if (r)
         return r;
-
-    r = bf_bpf_obj_get("bf_link", dir_fd, &_link->fd);
-    if (r)
-        return bf_err_r(r, "failed to open pinned BPF link 'bf_link'");
 
     r = _bf_link_check(_link->fd, prog_id);
     if (r)
         return bf_err_r(r, "pinned BPF link 'bf_link' doesn't match the chain");
 
-    r = _bf_link_refresh_hookopts(_link);
+    if (!*hookopts) {
+        return bf_err_r(-EINVAL,
+                        "pinned BPF link 'bf_link' has no hook options");
+    }
+
+    r = _bf_link_refresh_hookopts(_link->fd, hook, *hookopts);
     if (r)
         return bf_err_r(r, "failed to read the hook options of 'bf_link'");
 
-    r = bf_bpf_obj_get("bf_link_extra", dir_fd, &_link->fd_extra);
+    r = bf_bpf_obj_get(BF_LINK_EXTRA_PIN_NAME, dir_fd, &_link->fd_extra);
     if (r && r != -ENOENT) {
         return bf_err_r(r,
                         "failed to open pinned extra BPF link 'bf_link_extra'");
@@ -257,6 +254,7 @@ int bf_link_new_from_pack(struct bf_link **link, int dir_fd, uint32_t prog_id,
         }
     }
 
+    _link->hookopts = TAKE_PTR(*hookopts);
     *link = TAKE_PTR(_link);
 
     return 0;
@@ -273,20 +271,6 @@ void bf_link_free(struct bf_link **link)
     closep(&(*link)->fd);
     closep(&(*link)->fd_extra);
     BF_FREEP(link);
-}
-
-int bf_link_pack(const struct bf_link *link, bf_wpack_t *pack)
-{
-    assert(link);
-    assert(pack);
-
-    bf_wpack_kv_str(pack, "name", link->name);
-    bf_wpack_kv_enum(pack, "hook", link->hook);
-    bf_wpack_open_object(pack, "hookopts");
-    bf_hookopts_pack(link->hookopts, pack);
-    bf_wpack_close_object(pack);
-
-    return bf_wpack_is_valid(pack) ? 0 : -EINVAL;
 }
 
 void bf_link_dump(const struct bf_link *link, prefix_t *prefix)
@@ -381,9 +365,8 @@ static int _bf_link_update_nf(struct bf_link *link, int prog_fd)
                         "failed to attach the program to a temporary priority");
     }
 
-    /* The links were unpinned, so closing them only drops a reference: they
-     * would stay attached until bpffs releases the pinned inode, and their
-     * priority would stay busy. */
+    /* The links are pinned, so closing them only drops a reference: they
+     * would stay attached, and their priority would stay busy. */
     (void)bf_bpf_link_detach(link->fd);
     closep(&link->fd);
     if (link->fd_extra >= 0)
@@ -431,22 +414,56 @@ int bf_link_update(struct bf_link *link, int prog_fd)
     return r;
 }
 
-int bf_link_pin(struct bf_link *link, struct bf_lock *lock)
+int bf_link_pin(struct bf_link *link, struct bf_lock *lock, bool replace)
 {
+    const char *name = replace ? _BF_LINK_TMP_PIN_NAME : BF_LINK_PIN_NAME;
+    const char *name_extra =
+        replace ? _BF_LINK_EXTRA_TMP_PIN_NAME : BF_LINK_EXTRA_PIN_NAME;
+    int dir_fd;
     int r;
 
     assert(link);
     assert(lock);
 
-    r = bf_bpf_obj_pin("bf_link", link->fd, lock->chain_fd);
+    dir_fd = lock->chain_fd;
+
+    if (replace) {
+        // Remove stale temporary pins if present.
+        unlinkat(dir_fd, name, 0);
+        unlinkat(dir_fd, name_extra, 0);
+    }
+
+    r = bf_bpf_obj_pin(name, link->fd, dir_fd);
     if (r)
         return bf_err_r(r, "failed to pin BPF link");
 
     if (link->fd_extra >= 0) {
-        r = bf_bpf_obj_pin("bf_link_extra", link->fd_extra, lock->chain_fd);
+        r = bf_bpf_obj_pin(name_extra, link->fd_extra, dir_fd);
         if (r) {
-            bf_link_unpin(link, lock);
+            unlinkat(dir_fd, name, 0);
             return bf_err_r(r, "failed to pin extra BPF link");
+        }
+    }
+
+    if (!replace)
+        return 0;
+
+    // The chain is restored from bf_link: replacing it publishes the links.
+    r = renameat(dir_fd, name, dir_fd, BF_LINK_PIN_NAME);
+    if (r) {
+        r = -errno;
+        unlinkat(dir_fd, name, 0);
+        unlinkat(dir_fd, name_extra, 0);
+        return bf_err_r(r, "failed to replace the pinned BPF link");
+    }
+
+    if (link->fd_extra >= 0) {
+        r = renameat(dir_fd, name_extra, dir_fd, BF_LINK_EXTRA_PIN_NAME);
+        if (r) {
+            return bf_err_r(
+                -errno,
+                "failed to replace the pinned extra BPF link, rename '%s' to '%s' in the chain's directory",
+                name_extra, BF_LINK_EXTRA_PIN_NAME);
         }
     }
 
@@ -455,24 +472,15 @@ int bf_link_pin(struct bf_link *link, struct bf_lock *lock)
 
 void bf_link_unpin(struct bf_link *link, struct bf_lock *lock)
 {
-    int r;
-
     assert(lock);
 
     (void)link;
 
-    r = unlinkat(lock->chain_fd, "bf_link", 0);
-    if (r < 0 && errno != ENOENT) {
-        // Do not warn on ENOENT, we want the file to be gone!
-        bf_warn_r(errno,
-                  "failed to unlink BPF link, assuming the link is not pinned");
-    }
+    // The chain is restored from bf_link: remove it last.
+    if (unlinkat(lock->chain_fd, BF_LINK_EXTRA_PIN_NAME, 0) < 0 &&
+        errno != ENOENT)
+        bf_warn_r(errno, "failed to unlink the extra BPF link");
 
-    r = unlinkat(lock->chain_fd, "bf_link_extra", 0);
-    if (r < 0 && errno != ENOENT) {
-        // Do not warn on ENOENT, we want the file to be gone!
-        bf_warn_r(
-            errno,
-            "failed to unlink extra BPF link, assuming the link is not pinned");
-    }
+    if (unlinkat(lock->chain_fd, BF_LINK_PIN_NAME, 0) < 0 && errno != ENOENT)
+        bf_warn_r(errno, "failed to unlink the BPF link");
 }

@@ -287,19 +287,6 @@ ${FROM_NS} ${BFCLI} chain set --from-str "chain test_xdp BF_HOOK_XDP{ifindex=${N
 "
 
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
-# A bf_ctx_tmp directory makes persisting the context fail
-${FROM_NS} mkdir ${WORKDIR}/bpf/bpfilter/test_xdp/bf_ctx_tmp
-(! ${FROM_NS} ${BFCLI} chain update-set \
-    --name test_xdp \
-    --set-name blocked_ips \
-    --remove ${HOST_IP_ADDR})
-
-(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
-test "$(get_counter test_xdp 0)" = "2"
-chain_output=$(${FROM_NS} ${BFCLI} chain get --name test_xdp)
-echo "$chain_output" | grep -q "${HOST_IP_ADDR}"
-
-${FROM_NS} rmdir ${WORKDIR}/bpf/bpfilter/test_xdp/bf_ctx_tmp
 ${FROM_NS} ${BFCLI} chain update-set \
     --name test_xdp \
     --set-name blocked_ips \
@@ -334,8 +321,26 @@ ${FROM_NS} ${BFCLI} chain update-set \
     --set-name blocked_ips \
     --add 10.0.0.2
 
-counter=$(${FROM_NS} bpftool map dump pinned ${WORKDIR}/bpf/bpfilter/test_xdp/bf_cmap | jq '.[0].values | map(.value.count) | add')
+counter=$(get_counter test_xdp 0)
 test "$counter" = "1"
-counter=$(${FROM_NS} bpftool map dump pinned ${WORKDIR}/bpf/bpfilter/test_xdp/bf_cmap | jq '.[1].values | map(.value.count) | add')
+counter=$(get_counter test_xdp 1)
 test "$counter" = "1"
 ${FROM_NS} ${BFCLI} chain flush --name test_xdp
+
+# A failed update leaves the set unchanged: a bf_prog_tmp directory makes the
+# replacement of the pinned program fail
+${FROM_NS} ${BFCLI} chain set --from-str "chain test_failed BF_HOOK_XDP ACCEPT
+    set blocked_ips (ip4.saddr) in { 10.0.0.1 }
+    rule (ip4.saddr) in blocked_ips counter DROP
+"
+${FROM_NS} mkdir ${WORKDIR}/bpf/bpfilter/test_failed/bf_prog_tmp
+(! ${FROM_NS} ${BFCLI} chain update-set --name test_failed --set-name blocked_ips --add 10.0.0.2 --remove 10.0.0.1)
+chain_output=$(${FROM_NS} ${BFCLI} chain get --name test_failed)
+echo "$chain_output" | grep -q "10.0.0.1"
+(! echo "$chain_output" | grep -q "10.0.0.2")
+${FROM_NS} rmdir ${WORKDIR}/bpf/bpfilter/test_failed/bf_prog_tmp
+${FROM_NS} ${BFCLI} chain update-set --name test_failed --set-name blocked_ips --add 10.0.0.2 --remove 10.0.0.1
+chain_output=$(${FROM_NS} ${BFCLI} chain get --name test_failed)
+echo "$chain_output" | grep -q "10.0.0.2"
+(! echo "$chain_output" | grep -q "10.0.0.1")
+${FROM_NS} ${BFCLI} chain flush --name test_failed

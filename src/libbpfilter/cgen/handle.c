@@ -27,7 +27,7 @@
 #include "cgen/prog/map.h"
 #include "core/lock.h"
 
-#define _BF_LINK_NAME "bf_link"
+#define _BF_PROG_TMP_PIN_NAME BF_PROG_NAME "_tmp"
 
 int bf_handle_new(struct bf_handle **handle, const char *prog_name)
 {
@@ -42,127 +42,142 @@ int bf_handle_new(struct bf_handle **handle, const char *prog_name)
 
     (void)snprintf(_handle->prog_name, BPF_OBJ_NAME_LEN, "%s", prog_name);
     _handle->prog_fd = -1;
-    _handle->sets = bf_list_default(bf_map_free, bf_map_pack);
+    _handle->sets = bf_list_default(bf_map_free, NULL);
 
     *handle = TAKE_PTR(_handle);
 
     return 0;
 }
 
-int bf_handle_new_from_pack(struct bf_handle **handle, struct bf_lock *lock,
-                            bf_rpack_node_t node)
+/**
+ * @brief Store a restored map in the handle, according to its type.
+ *
+ * @param handle Handle to store the map in. Can't be NULL.
+ * @param map Map to store, owned by the handle on success. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure. `-EEXIST` if
+ *         the handle already has a map of this type.
+ */
+static int _bf_handle_add_map(struct bf_handle *handle, struct bf_map **map)
+{
+    struct bf_map **dest;
+
+    assert(handle);
+    assert(map);
+
+    switch ((*map)->type) {
+    case BF_MAP_TYPE_COUNTERS:
+        dest = &handle->cmap;
+        break;
+    case BF_MAP_TYPE_PRINTER:
+        dest = &handle->pmap;
+        break;
+    case BF_MAP_TYPE_LOG:
+        dest = &handle->lmap;
+        break;
+    case BF_MAP_TYPE_STATE:
+        dest = &handle->smap;
+        break;
+    case BF_MAP_TYPE_CTX:
+        dest = &handle->ctx;
+        break;
+    case BF_MAP_TYPE_HOOKOPTS:
+        dest = &handle->hookopts;
+        break;
+    case BF_MAP_TYPE_SET:
+        return bf_list_push(&handle->sets, (void **)map);
+    default:
+        return -EINVAL;
+    }
+
+    if (*dest)
+        return -EEXIST;
+
+    *dest = TAKE_PTR(*map);
+
+    return 0;
+}
+
+int bf_handle_new_from_pin(struct bf_handle **handle, struct bf_lock *lock)
 {
     _free_bf_handle_ struct bf_handle *_handle = NULL;
-    _cleanup_free_ char *name = NULL;
-    bf_rpack_node_t child, array_node;
-    struct bpf_prog_info prog_info;
-    int dir_fd;
+    _cleanup_close_ int link_fd = -1;
+    _cleanup_free_ uint32_t *map_ids = NULL;
+    uint32_t n_map_ids;
     int r;
 
     assert(handle);
     assert(lock);
 
-    dir_fd = lock->chain_fd;
-
-    r = bf_rpack_kv_str(node, "prog_name", &name);
-    if (r)
-        return bf_rpack_key_err(r, "bf_handle.name");
-    if (!bf_streq(name, BF_PROG_NAME))
-        return bf_err_r(-EINVAL, "invalid BPF program name '%s'", name);
-
-    r = bf_handle_new(&_handle, name);
+    r = bf_handle_new(&_handle, BF_PROG_NAME);
     if (r)
         return r;
 
-    r = bf_bpf_obj_get(_handle->prog_name, dir_fd, &_handle->prog_fd);
-    if (r < 0)
-        return bf_err_r(r, "failed to restore bf_handle.prog_fd from pin");
+    /* The link of an attached chain is the only pinned object: the program
+     * is the one it attaches. A chain that isn't attached pins its program. */
+    r = bf_bpf_obj_get(BF_LINK_PIN_NAME, lock->chain_fd, &link_fd);
+    if (r == 0) {
+        struct bpf_link_info info;
 
-    r = bf_bpf_obj_get_info(_handle->prog_fd, &prog_info, sizeof(prog_info));
-    if (r < 0)
-        return bf_err_r(r, "failed to get info of restored BPF program");
+        r = bf_bpf_obj_get_info(link_fd, &info, sizeof(info));
+        if (r < 0)
+            return bf_err_r(r, "failed to get info of pinned BPF link");
 
-    if (bf_rpack_kv_contains(node, "prog_id")) {
-        uint32_t prog_id;
-
-        r = bf_rpack_kv_u32(node, "prog_id", &prog_id);
-        if (r)
-            return bf_rpack_key_err(r, "bf_handle.prog_id");
-
-        if (prog_id != prog_info.id) {
-            return bf_err_r(
-                -EINVAL,
-                "pinned BPF program 'bf_prog' doesn't match the chain");
+        r = bf_bpf_prog_get_fd_by_id(info.prog_id, &_handle->prog_fd);
+        if (r < 0) {
+            // -ENOENT is reserved to a chain that doesn't exist
+            return bf_err_r(r == -ENOENT ? -ESTALE : r,
+                            "failed to open BPF program %u", info.prog_id);
         }
+    } else if (r == -ENOENT) {
+        r = bf_bpf_obj_get(_handle->prog_name, lock->chain_fd,
+                           &_handle->prog_fd);
+        if (r < 0)
+            return r;
+    } else {
+        return bf_err_r(r, "failed to open pinned BPF link");
     }
 
-    r = bf_rpack_kv_node(node, "link", &child);
-    if (r)
-        return bf_rpack_key_err(r, "bf_handle.link");
-    if (!bf_rpack_is_nil(child)) {
-        r = bf_link_new_from_pack(&_handle->link, dir_fd, prog_info.id, child);
-        if (r)
-            return bf_rpack_key_err(r, "bf_handle.link");
-    }
+    r = bf_bpf_prog_get_map_ids(_handle->prog_fd, &map_ids, &n_map_ids);
+    if (r < 0)
+        return bf_err_r(r, "failed to get the maps of the BPF program");
 
-    r = bf_rpack_kv_node(node, "cmap", &child);
-    if (r)
-        return bf_rpack_key_err(r, "bf_handle.cmap");
-    if (!bf_rpack_is_nil(child)) {
-        r = bf_map_new_from_pack(&_handle->cmap, dir_fd, child);
-        if (r)
-            return bf_rpack_key_err(r, "bf_handle.cmap");
-    }
-
-    r = bf_rpack_kv_node(node, "pmap", &child);
-    if (r)
-        return bf_rpack_key_err(r, "bf_handle.pmap");
-    if (!bf_rpack_is_nil(child)) {
-        r = bf_map_new_from_pack(&_handle->pmap, dir_fd, child);
-        if (r)
-            return bf_rpack_key_err(r, "bf_handle.pmap");
-    }
-
-    r = bf_rpack_kv_node(node, "lmap", &child);
-    if (r)
-        return bf_rpack_key_err(r, "bf_handle.lmap");
-    if (!bf_rpack_is_nil(child)) {
-        r = bf_map_new_from_pack(&_handle->lmap, dir_fd, child);
-        if (r)
-            return bf_rpack_key_err(r, "bf_handle.lmap");
-    }
-
-    r = bf_rpack_kv_node(node, "smap", &child);
-    if (r)
-        return bf_rpack_key_err(r, "bf_handle.smap");
-    if (!bf_rpack_is_nil(child)) {
-        r = bf_map_new_from_pack(&_handle->smap, dir_fd, child);
-        if (r)
-            return bf_rpack_key_err(r, "bf_handle.smap");
-    }
-
-    r = bf_rpack_kv_array(node, "sets", &child);
-    if (r)
-        return bf_rpack_key_err(r, "bf_handle.sets");
-    bf_rpack_array_foreach (child, array_node) {
+    for (uint32_t i = 0; i < n_map_ids; ++i) {
         _free_bf_map_ struct bf_map *map = NULL;
 
-        if (bf_rpack_is_nil(array_node)) {
-            r = bf_list_add_tail(&_handle->sets, NULL);
-            if (r)
-                return r;
-            continue;
-        }
-
-        r = bf_list_emplace(&_handle->sets, bf_map_new_from_pack, map, dir_fd,
-                            array_node);
+        r = bf_map_new_from_id(&map, map_ids[i]);
         if (r)
-            return bf_err_r(r, "failed to unpack bf_map into bf_handle.sets");
+            return r == -ENOENT ? -ESTALE : r;
+
+        r = _bf_handle_add_map(_handle, &map);
+        if (r)
+            return bf_err_r(r, "unexpected BPF map in the BPF program");
     }
 
     *handle = TAKE_PTR(_handle);
 
     return 0;
+}
+
+int bf_handle_restore_link(struct bf_handle *handle, struct bf_lock *lock,
+                           enum bf_hook hook, struct bf_hookopts **hookopts)
+{
+    struct bpf_prog_info info;
+    int r;
+
+    assert(handle);
+    assert(lock);
+    assert(hookopts);
+
+    r = bf_bpf_obj_get_info(handle->prog_fd, &info, sizeof(info));
+    if (r < 0)
+        return bf_err_r(r, "failed to get info of restored BPF program");
+
+    r = bf_link_new_from_pin(&handle->link, lock->chain_fd, hook, info.id,
+                             hookopts);
+    if (r == -ENOENT)
+        return 0;
+
+    return r;
 }
 
 void bf_handle_free(struct bf_handle **handle)
@@ -179,73 +194,12 @@ void bf_handle_free(struct bf_handle **handle)
     bf_map_free(&(*handle)->pmap);
     bf_map_free(&(*handle)->lmap);
     bf_map_free(&(*handle)->smap);
+    bf_map_free(&(*handle)->ctx);
+    bf_map_free(&(*handle)->hookopts);
     bf_list_clean(&(*handle)->sets);
 
     free(*handle);
     *handle = NULL;
-}
-
-int bf_handle_pack(const struct bf_handle *handle, bf_wpack_t *pack)
-{
-    assert(handle);
-    assert(pack);
-
-    bf_wpack_kv_str(pack, "prog_name", handle->prog_name);
-
-    if (handle->prog_fd >= 0) {
-        struct bpf_prog_info prog_info;
-        int r;
-
-        r = bf_bpf_obj_get_info(handle->prog_fd, &prog_info, sizeof(prog_info));
-        if (r < 0)
-            return r;
-
-        bf_wpack_kv_u32(pack, "prog_id", prog_info.id);
-    }
-
-    if (handle->link) {
-        bf_wpack_open_object(pack, "link");
-        bf_link_pack(handle->link, pack);
-        bf_wpack_close_object(pack);
-    } else {
-        bf_wpack_kv_nil(pack, "link");
-    }
-
-    if (handle->cmap) {
-        bf_wpack_open_object(pack, "cmap");
-        bf_map_pack(handle->cmap, pack);
-        bf_wpack_close_object(pack);
-    } else {
-        bf_wpack_kv_nil(pack, "cmap");
-    }
-
-    if (handle->pmap) {
-        bf_wpack_open_object(pack, "pmap");
-        bf_map_pack(handle->pmap, pack);
-        bf_wpack_close_object(pack);
-    } else {
-        bf_wpack_kv_nil(pack, "pmap");
-    }
-
-    if (handle->lmap) {
-        bf_wpack_open_object(pack, "lmap");
-        bf_map_pack(handle->lmap, pack);
-        bf_wpack_close_object(pack);
-    } else {
-        bf_wpack_kv_nil(pack, "lmap");
-    }
-
-    if (handle->smap) {
-        bf_wpack_open_object(pack, "smap");
-        bf_map_pack(handle->smap, pack);
-        bf_wpack_close_object(pack);
-    } else {
-        bf_wpack_kv_nil(pack, "smap");
-    }
-
-    bf_wpack_kv_list(pack, "sets", &handle->sets);
-
-    return bf_wpack_is_valid(pack) ? 0 : -EINVAL;
 }
 
 void bf_handle_dump(const struct bf_handle *handle, prefix_t *prefix)
@@ -326,7 +280,7 @@ void bf_handle_dump(const struct bf_handle *handle, prefix_t *prefix)
     bf_dump_prefix_pop(prefix);
 }
 
-int bf_handle_pin(struct bf_handle *handle, struct bf_lock *lock)
+int bf_handle_pin(struct bf_handle *handle, struct bf_lock *lock, bool replace)
 {
     int dir_fd;
     int r;
@@ -336,103 +290,47 @@ int bf_handle_pin(struct bf_handle *handle, struct bf_lock *lock)
 
     dir_fd = lock->chain_fd;
 
-    r = bf_bpf_obj_pin(handle->prog_name, handle->prog_fd, dir_fd);
+    if (handle->link)
+        return bf_link_pin(handle->link, lock, replace);
+
+    if (!replace) {
+        r = bf_bpf_obj_pin(handle->prog_name, handle->prog_fd, dir_fd);
+        if (r)
+            return bf_err_r(r, "failed to pin BPF program");
+
+        return 0;
+    }
+
+    // Remove stale temporary pin if present.
+    unlinkat(dir_fd, _BF_PROG_TMP_PIN_NAME, 0);
+
+    r = bf_bpf_obj_pin(_BF_PROG_TMP_PIN_NAME, handle->prog_fd, dir_fd);
+    if (r)
+        return bf_err_r(r, "failed to pin BPF program");
+
+    r = renameat(dir_fd, _BF_PROG_TMP_PIN_NAME, dir_fd, handle->prog_name);
     if (r) {
-        bf_err_r(r, "failed to pin BPF program");
-        goto err_unpin_all;
-    }
-
-    if (handle->cmap) {
-        r = bf_map_pin(handle->cmap, dir_fd);
-        if (r) {
-            bf_err_r(r, "failed to pin BPF counters map");
-            goto err_unpin_all;
-        }
-    }
-
-    if (handle->pmap) {
-        r = bf_map_pin(handle->pmap, dir_fd);
-        if (r) {
-            bf_err_r(r, "failed to pin BPF printer map");
-            goto err_unpin_all;
-        }
-    }
-
-    if (handle->lmap) {
-        r = bf_map_pin(handle->lmap, dir_fd);
-        if (r) {
-            bf_err_r(r, "failed to pin BPF log map");
-            goto err_unpin_all;
-        }
-    }
-
-    if (handle->smap) {
-        r = bf_map_pin(handle->smap, dir_fd);
-        if (r) {
-            bf_err_r(r, "failed to pin BPF state map");
-            goto err_unpin_all;
-        }
-    }
-
-    bf_list_foreach (&handle->sets, set_node) {
-        struct bf_map *map = bf_list_node_get_data(set_node);
-
-        if (!map)
-            continue;
-
-        r = bf_map_pin(map, dir_fd);
-        if (r) {
-            bf_err_r(r, "failed to pin BPF set map");
-            goto err_unpin_all;
-        }
-    }
-
-    if (handle->link) {
-        r = bf_link_pin(handle->link, lock);
-        if (r) {
-            bf_err_r(r, "failed to pin BPF link");
-            goto err_unpin_all;
-        }
+        r = -errno;
+        unlinkat(dir_fd, _BF_PROG_TMP_PIN_NAME, 0);
+        return bf_err_r(r, "failed to replace the pinned BPF program");
     }
 
     return 0;
-
-err_unpin_all:
-    bf_handle_unpin(handle, lock);
-    return r;
 }
 
 void bf_handle_unpin(struct bf_handle *handle, struct bf_lock *lock)
 {
-    int dir_fd;
-
     assert(handle);
     assert(lock);
 
-    dir_fd = lock->chain_fd;
-
-    if (handle->cmap)
-        bf_map_unpin(handle->cmap, dir_fd);
-    if (handle->pmap)
-        bf_map_unpin(handle->pmap, dir_fd);
-    if (handle->lmap)
-        bf_map_unpin(handle->lmap, dir_fd);
-    if (handle->smap)
-        bf_map_unpin(handle->smap, dir_fd);
-
-    bf_list_foreach (&handle->sets, set_node) {
-        struct bf_map *map = bf_list_node_get_data(set_node);
-
-        if (!map)
-            continue;
-
-        bf_map_unpin(map, dir_fd);
-    }
+    /* An attached chain is restored from its link, which is removed last.
+     * The program can still be pinned if the chain was attached by a
+     * process that was killed before it removed this pin. */
+    if (unlinkat(lock->chain_fd, handle->prog_name, 0) < 0 && errno != ENOENT)
+        bf_warn_r(errno, "failed to unlink the BPF program");
 
     if (handle->link)
         bf_link_unpin(handle->link, lock);
-
-    unlinkat(dir_fd, handle->prog_name, 0);
 }
 
 int bf_handle_get_counter(const struct bf_handle *handle, uint32_t counter_idx,
@@ -511,7 +409,7 @@ int bf_handle_attach(struct bf_handle *handle, enum bf_hook hook,
     if (handle->link)
         return bf_err_r(-EEXIST, "program is already attached");
 
-    r = bf_link_new(&handle->link, _BF_LINK_NAME, hook, hookopts,
+    r = bf_link_new(&handle->link, BF_LINK_PIN_NAME, hook, hookopts,
                     handle->prog_fd);
     if (r)
         return bf_err_r(r, "failed to attach bf_link");

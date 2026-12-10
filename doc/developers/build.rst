@@ -194,20 +194,26 @@ In GDB, use ``break main`` and ``run`` to stop at the CLI entry point. For other
 Inspect loaded BPF programs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Check the same BPF filesystem that the CLI used. By default, bpfilter pins objects under ``/sys/fs/bpf/bpfilter``. If you set ``--bpffs-path``, use that path instead. Query the ruleset and find the program pins.
+Check the same BPF filesystem that the CLI used. By default, bpfilter pins objects under ``/sys/fs/bpf/bpfilter``. If you set ``--bpffs-path``, use that path instead. An attached chain pins only its link (``bf_link``), and a chain that is not attached pins only its program (``bf_prog``). Query the ruleset and find the pins.
 
 .. code-block:: shell
 
     sudo build/output/sbin/bfcli ruleset get --no-set-content
-    sudo find /sys/fs/bpf/bpfilter -name bf_prog -print
-    sudo bpftool link show
+    sudo find /sys/fs/bpf/bpfilter \( -name bf_link -o -name bf_prog \) -print
 
-Choose a path returned by ``find`` and set ``program_pin`` to that path. Use the pin to identify the program and inspect its instructions. Compare the program ID with the IDs shown by ``bpftool link show`` to check attachment.
+For a ``bf_link`` pin, set ``link_pin`` to its path and read the ID of the program it attaches. For a ``bf_prog`` pin, replace ``id "$program_id"`` with ``pinned <path>`` in the commands below.
 
 .. code-block:: shell
 
-    sudo bpftool prog show pinned "$program_pin"
-    sudo bpftool prog dump xlated pinned "$program_pin"
+    program_id=$(sudo bpftool -j link show pinned "$link_pin" | jq '.prog_id')
+
+Use the ID to identify the program and inspect its instructions. The ``map_ids`` of the program are the maps of the chain: none of them is pinned.
+
+.. code-block:: shell
+
+    sudo bpftool prog show id "$program_id"
+    sudo bpftool prog dump xlated id "$program_id"
+    sudo bpftool map dump id <map id>
 
 For the meaning of pinned and attached state, see :doc:`../usage/explanation/lifecycle`.
 

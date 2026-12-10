@@ -41,6 +41,9 @@ ${FROM_NS} ${BFCLI} chain attach --name chain_attach_cgroup_skb_0 --option cgpat
 ${FROM_NS} ${BFCLI} chain attach --name chain_attach_cgroup_skb_1 --option cgpath=${CGROUP_PATH}
 (! bash -c "echo \$\$ > ${CGROUP_PATH}/cgroup.procs && exec ping -c 1 -W 0.1 ${NS_IP_ADDR}")
 ${FROM_NS} ${BFCLI} chain get --name chain_attach_cgroup_skb_0 | grep -q "chain chain_attach_cgroup_skb_0 BF_HOOK_CGROUP_SKB_INGRESS{cgpath=${CGROUP_PATH}} ACCEPT"
+# Attaching a loaded chain adds its hook options map, and no other map
+test "$(chain_map_ids chain_attach_cgroup_skb_0 bf_ctx | wc -l)" = "1"
+test "$(chain_map_ids chain_attach_cgroup_skb_0 bf_hookopts | wc -l)" = "1"
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_cgroup_skb_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_cgroup_skb_1
 
