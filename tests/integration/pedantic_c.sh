@@ -22,6 +22,13 @@ for header in $(find ${_LIB_INC_DIR} -type f -name "*.h" -exec realpath --relati
     INCLUDES="${INCLUDES}\n#include <${header}>"
 done
 
-SRC="${INCLUDES}\nint main(void) { return 0; }"
+# The compiler only checks a macro when it is expanded, so expand
+# bf_vector_foreach() to check it too.
+MAIN="int main(void) {"
+MAIN="${MAIN}\n    bf_vector vec = bf_vector_default(sizeof(int));"
+MAIN="${MAIN}\n    bf_vector_foreach (&vec, elem) { (void)elem; }"
+MAIN="${MAIN}\n    return 0;\n}"
+
+SRC="${INCLUDES}\n${MAIN}"
 
 echo -e ${SRC} | gcc -x c -I"${_LIB_INC_DIR}" -I"${_GEN_INC_DIR}" -pedantic-errors -std=c17 -Werror -Wall -Wextra -c -o /dev/null -
