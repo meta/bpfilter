@@ -10,6 +10,7 @@
 #include <bpfilter/bpfilter.h>
 #include <bpfilter/ctx.h>
 
+#include "bpfilter/bpf.h"
 #include "bpfilter/chain.h"
 #include "bpfilter/core/list.h"
 #include "bpfilter/counter.h"
@@ -49,7 +50,6 @@ static int copy_hookopts(struct bf_hookopts **dest,
 static void _bf_chain_unload(struct bf_handle *handle, struct bf_lock *lock)
 {
     // The lock cleanup removes an empty chain directory under a WRITE lock.
-    unlinkat(lock->chain_fd, BF_STATE_PIN_NAME, 0);
     bf_handle_unpin(handle, lock);
     bf_handle_unload(handle);
 }
@@ -209,15 +209,14 @@ int bf_ruleset_set(bf_list *chains, bf_list *hookopts)
                 goto err_release;
         }
 
-        r = bf_handle_pin(handle, &lock);
+        r = bf_state_persist(chain, handle,
+                             handle->link ? handle->link->hookopts : NULL);
         if (r)
             goto err_release;
 
-        r = bf_state_persist(&lock, chain, handle);
-        if (r) {
-            bf_handle_unpin(handle, &lock);
+        r = bf_handle_pin(handle, &lock, false);
+        if (r)
             goto err_release;
-        }
 
         bf_lock_release_chain(&lock);
         chain_node = bf_list_node_next(chain_node);
@@ -321,15 +320,15 @@ int bf_chain_set(struct bf_chain *chain, struct bf_hookopts *hookopts)
             return bf_err_r(r, "failed to load and attach the chain");
     }
 
-    r = bf_handle_pin(handle, &lock);
+    r = bf_state_persist(chain, handle,
+                         handle->link ? handle->link->hookopts : NULL);
+    if (r)
+        return bf_err_r(r, "failed to persist chain '%s'", chain->name);
+
+    // The chain exists once the object it's restored from is pinned.
+    r = bf_handle_pin(handle, &lock, false);
     if (r)
         return r;
-
-    r = bf_state_persist(&lock, chain, handle);
-    if (r) {
-        bf_handle_unpin(handle, &lock);
-        return bf_err_r(r, "failed to persist chain '%s'", chain->name);
-    }
 
     return 0;
 }
@@ -451,15 +450,15 @@ int bf_chain_load(struct bf_chain *chain)
     if (r)
         return bf_err_r(r, "failed to load the chain");
 
-    r = bf_handle_pin(handle, &lock);
+    r = bf_state_persist(chain, handle,
+                         handle->link ? handle->link->hookopts : NULL);
+    if (r)
+        return bf_err_r(r, "failed to persist chain '%s'", chain->name);
+
+    // The chain exists once the object it's restored from is pinned.
+    r = bf_handle_pin(handle, &lock, false);
     if (r)
         return r;
-
-    r = bf_state_persist(&lock, chain, handle);
-    if (r) {
-        bf_handle_unpin(handle, &lock);
-        return bf_err_r(r, "failed to persist chain '%s'", chain->name);
-    }
 
     bf_info("chain '%s' loaded", chain->name);
 
@@ -508,34 +507,36 @@ int bf_chain_attach(const char *name, const struct bf_hookopts *hookopts)
     if (r)
         return bf_err_r(r, "failed to attach chain '%s'", name);
 
-    r = bf_link_pin(handle->link, &lock);
+    // The kernel doesn't report every hook option of the link
+    r = bf_state_persist_hookopts(handle, handle->link->hookopts);
+    if (r) {
+        bf_handle_detach(handle);
+        return bf_err_r(r, "failed to persist chain '%s'", name);
+    }
+
+    // The chain is restored from its link from now on, not from its program.
+    r = bf_handle_pin(handle, &lock, false);
     if (r) {
         bf_handle_detach(handle);
         return r;
     }
 
-    r = bf_state_persist(&lock, chain, handle);
-    if (r) {
-        bf_link_unpin(handle->link, &lock);
-        bf_handle_detach(handle);
-        return bf_err_r(r, "failed to persist chain '%s'", name);
-    }
+    if (unlinkat(lock.chain_fd, handle->prog_name, 0) < 0)
+        bf_warn_r(errno, "failed to unlink the BPF program, ignoring");
 
     return 0;
 }
 
 /* The caller holds the chain WRITE lock and owns both chains and old_handle. */
-static int _bf_chain_update(struct bf_lock *lock,
-                            const struct bf_chain *old_chain,
-                            struct bf_handle *old_handle,
-                            struct bf_chain *chain, bool preserve_counters)
+static int _bf_chain_update(struct bf_lock *lock, struct bf_handle *old_handle,
+                            struct bf_chain *chain,
+                            const struct bf_set *changed_set)
 {
     _free_bf_handle_ struct bf_handle *handle = NULL;
     _free_bf_codegen_ struct bf_codegen *codegen = NULL;
     int r;
 
     assert(lock);
-    assert(old_chain);
     assert(old_handle);
     assert(chain);
 
@@ -547,73 +548,62 @@ static int _bf_chain_update(struct bf_lock *lock,
     if (r)
         return bf_err_r(r, "failed to create a generation context");
 
+    /* A set update only changes the map of the changed set: the new program
+     * shares the other maps with the program it replaces. The installed
+     * chain keeps its own map for the changed set, so it's not modified. */
+    if (changed_set) {
+        codegen->old_handle = old_handle;
+        codegen->changed_set = changed_set;
+    }
+
     r = bf_codegen_generate(codegen);
     if (r)
         return bf_err_r(r, "failed to generate replacement bytecode");
-
-    if (preserve_counters && old_handle->lmap) {
-        r = bf_map_dup(&handle->lmap, old_handle->lmap);
-        if (r)
-            return bf_err_r(r, "failed to reuse the log map");
-    }
 
     r = bf_codegen_load(codegen);
     if (r)
         return bf_err_r(r, "failed to load new program");
 
-    if (preserve_counters) {
-        if (bf_list_size(&old_chain->rules) != bf_list_size(&chain->rules))
-            return bf_err_r(-EINVAL,
-                            "rule count mismatch for counter transfer");
-
-        r = bf_handle_copy_counters(old_handle, handle,
-                                    bf_list_size(&chain->rules));
+    /* A program only holds the maps its bytecode uses, and a chain whose
+     * logging rules are all disabled generates no bytecode for its log and
+     * state maps. Bind them to the program, so a set update that disables
+     * these rules keeps the maps, the readers of the log map, and the
+     * rate-limit state. Binding a map the program already uses does nothing. */
+    if (handle->lmap) {
+        r = bf_bpf_prog_bind_map(handle->prog_fd, handle->lmap->fd);
         if (r)
-            return bf_err_r(r, "failed to transfer counters");
+            return bf_err_r(r, "failed to bind the log map to the program");
     }
 
-    // Publication starts here.
-    bf_handle_unpin(old_handle, lock);
-
-    if (old_handle->link) {
-        r = bf_link_update(old_handle->link, handle->prog_fd);
-        if (r) {
-            bf_err_r(r, "failed to update link with new program");
-            goto err_restore;
-        }
-
-        bf_swap(handle->link, old_handle->link);
+    if (handle->smap) {
+        r = bf_bpf_prog_bind_map(handle->prog_fd, handle->smap->fd);
+        if (r)
+            return bf_err_r(r, "failed to bind the state map to the program");
     }
 
-    r = bf_handle_pin(handle, lock);
-    if (r) {
-        bf_err_r(r, "failed to pin new handle");
-        goto err_restore;
-    }
+    r = bf_state_persist(chain, handle,
+                         old_handle->link ? old_handle->link->hookopts : NULL);
+    if (r)
+        return bf_err_r(r, "failed to persist chain '%s'", chain->name);
 
-    r = bf_state_persist(lock, chain, handle);
-    if (r) {
-        bf_err_r(r, "failed to persist chain '%s'", chain->name);
-        bf_handle_unpin(handle, lock);
-        goto err_restore;
-    }
+    /* Publication starts here. Nothing the installed chain uses has been
+     * modified: until now, a failure only discards the new objects. */
+    if (!old_handle->link)
+        return bf_handle_pin(handle, lock, true);
 
-    return 0;
+    r = bf_link_update(old_handle->link, handle->prog_fd);
+    if (r)
+        return bf_err_r(r, "failed to update link with new program");
 
-err_restore:
-    // The persisted state still describes the old handle: restore it.
-    if (handle->link) {
-        int err = bf_link_update(handle->link, old_handle->prog_fd);
-        if (err)
-            bf_err_r(err, "failed to restore the old program on the link");
+    /* The pinned link now attaches the new program, which holds the new
+     * chain: the update is complete. A Netfilter link can't be updated: the
+     * new program is attached with new links, which replace the pinned ones. */
+    if (bf_hook_to_flavor(chain->hook) != BF_FLAVOR_NF)
+        return 0;
 
-        bf_swap(old_handle->link, handle->link);
-    }
+    bf_swap(handle->link, old_handle->link);
 
-    if (bf_handle_pin(old_handle, lock) < 0)
-        bf_err("failed to repin old handle, ignoring");
-
-    return r;
+    return bf_handle_pin(handle, lock, true);
 }
 
 int bf_chain_update(const struct bf_chain *chain)
@@ -643,16 +633,14 @@ int bf_chain_update(const struct bf_chain *chain)
     }
 
     // Code generation updates the chain's derived state in place.
-    return _bf_chain_update(&lock, old_chain, old_handle,
-                            (struct bf_chain *)chain, false);
+    return _bf_chain_update(&lock, old_handle, (struct bf_chain *)chain, NULL);
 }
 
 int bf_chain_update_set(const char *name, const struct bf_set *to_add,
                         const struct bf_set *to_remove)
 {
     _clean_bf_lock_ struct bf_lock lock = bf_lock_default();
-    _free_bf_chain_ struct bf_chain *old_chain = NULL;
-    _free_bf_chain_ struct bf_chain *new_chain = NULL;
+    _free_bf_chain_ struct bf_chain *chain = NULL;
     _free_bf_handle_ struct bf_handle *old_handle = NULL;
     int r;
 
@@ -667,19 +655,17 @@ int bf_chain_update_set(const char *name, const struct bf_set *to_add,
     if (r)
         return r;
 
-    r = bf_state_restore(&lock, &old_chain, &old_handle);
+    r = bf_state_restore(&lock, &chain, &old_handle);
     if (r)
         return r;
 
-    r = bf_chain_new_from_copy(&new_chain, old_chain);
+    // The restored chain is private to this call: edit it in place.
+    r = bf_chain_apply_set_delta(chain, to_add->name, to_add, to_remove);
     if (r)
         return r;
 
-    r = bf_chain_apply_set_delta(new_chain, to_add->name, to_add, to_remove);
-    if (r)
-        return r;
-
-    return _bf_chain_update(&lock, old_chain, old_handle, new_chain, true);
+    return _bf_chain_update(&lock, old_handle, chain,
+                            bf_chain_get_set_by_name(chain, to_add->name));
 }
 
 int bf_chain_flush(const char *name)

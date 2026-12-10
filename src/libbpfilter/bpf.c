@@ -115,6 +115,104 @@ int bf_bpf_map_get_info(int fd, struct bpf_map_info *info)
     return bf_bpf_obj_get_info(fd, info, sizeof(*info));
 }
 
+int bf_bpf_prog_get_fd_by_id(uint32_t id, int *fd)
+{
+    union bpf_attr attr;
+    int r;
+
+    assert(fd);
+
+    memset(&attr, 0, sizeof(attr));
+
+    attr.prog_id = id;
+
+    r = bf_bpf(BF_BPF_PROG_GET_FD_BY_ID, &attr);
+    if (r < 0)
+        return r;
+
+    *fd = r;
+
+    return 0;
+}
+
+int bf_bpf_map_get_fd_by_id(uint32_t id, int *fd)
+{
+    union bpf_attr attr;
+    int r;
+
+    assert(fd);
+
+    memset(&attr, 0, sizeof(attr));
+
+    attr.map_id = id;
+
+    r = bf_bpf(BF_BPF_MAP_GET_FD_BY_ID, &attr);
+    if (r < 0)
+        return r;
+
+    *fd = r;
+
+    return 0;
+}
+
+int bf_bpf_prog_bind_map(int prog_fd, int map_fd)
+{
+    union bpf_attr attr;
+
+    memset(&attr, 0, sizeof(attr));
+
+    attr.prog_bind_map.prog_fd = prog_fd;
+    attr.prog_bind_map.map_fd = map_fd;
+
+    return bf_bpf(BF_BPF_PROG_BIND_MAP, &attr);
+}
+
+int bf_bpf_prog_get_map_ids(int prog_fd, uint32_t **ids, uint32_t *n_ids)
+{
+    _cleanup_free_ uint32_t *_ids = NULL;
+    struct bpf_prog_info info;
+    union bpf_attr attr;
+    int r;
+
+    assert(ids);
+    assert(n_ids);
+
+    // Get the number of maps first, then the IDs
+    r = bf_bpf_obj_get_info(prog_fd, &info, sizeof(info));
+    if (r < 0)
+        return r;
+
+    if (info.nr_map_ids) {
+        _ids = calloc(info.nr_map_ids, sizeof(*_ids));
+        if (!_ids)
+            return -ENOMEM;
+    }
+
+    memset(&attr, 0, sizeof(attr));
+    attr.info.bpf_fd = prog_fd;
+    attr.info.info_len = sizeof(info);
+    attr.info.info = bf_ptr_to_u64(&info);
+
+    // bf_bpf_obj_get_info() would zero the request for the map IDs
+    *n_ids = info.nr_map_ids;
+    memset(&info, 0, sizeof(info));
+    info.nr_map_ids = *n_ids;
+    info.map_ids = bf_ptr_to_u64(_ids);
+
+    r = bf_bpf(BF_BPF_OBJ_GET_INFO_BY_FD, &attr);
+    if (r < 0)
+        return r;
+
+    // The kernel reports the total number of maps, which can't be bigger
+    if (info.nr_map_ids > *n_ids)
+        return -E2BIG;
+
+    *n_ids = info.nr_map_ids;
+    *ids = TAKE_PTR(_ids);
+
+    return 0;
+}
+
 int bf_bpf_obj_pin(const char *path, int fd, int dir_fd)
 {
     union bpf_attr attr;

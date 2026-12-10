@@ -216,6 +216,15 @@ struct bf_codegen
      * and must keep it alive until this context is freed. */
     struct bf_handle *handle;
 
+    /** Borrowed handle of the program to replace during a set update, or
+     * NULL. Loading reuses its maps, except the set maps `changed_set` can
+     * be stored in. The caller must keep it alive until loading is done. */
+    const struct bf_handle *old_handle;
+
+    /** Only set of `runtime.chain` whose content differs from the chain of
+     * `old_handle`. Borrowed. Can't be NULL if `old_handle` is set. */
+    const struct bf_set *changed_set;
+
     /* Bytecode */
     uint32_t elfstubs_location[_BF_ELFSTUB_MAX];
     bf_vector img;

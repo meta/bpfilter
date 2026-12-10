@@ -134,6 +134,7 @@ static struct bf_btf *_bf_map_make_btf(const struct bf_map *map)
     case BF_MAP_TYPE_SET:
     case BF_MAP_TYPE_LOG:
     case BF_MAP_TYPE_CTX:
+    case BF_MAP_TYPE_HOOKOPTS:
         // No BTF data available for these map types
         return NULL;
     default:
@@ -219,6 +220,7 @@ int bf_map_new(struct bf_map **map, const char *name, enum bf_map_type type,
         [BF_MAP_TYPE_SET] = BF_BPF_MAP_TYPE_HASH,
         [BF_MAP_TYPE_CTX] = BF_BPF_MAP_TYPE_ARRAY,
         [BF_MAP_TYPE_STATE] = BF_BPF_MAP_TYPE_ARRAY,
+        [BF_MAP_TYPE_HOOKOPTS] = BF_BPF_MAP_TYPE_ARRAY,
     };
 
     assert(map);
@@ -248,39 +250,56 @@ int bf_map_new_from_set(struct bf_map **map, const char *name,
                        set->elem_size, value_size, n_elems);
 }
 
-static bool _bf_map_name_is_valid(enum bf_map_type type, const char *name)
+/**
+ * @brief Get the type of a map from its name.
+ *
+ * libbpfilter gives a fixed name to the map of each type, and "bf_set_"
+ * followed by 8 hexadecimal digits to set maps: the position of the first
+ * set stored in the map among the sets of the chain.
+ *
+ * @param name Name of the map. Can't be NULL.
+ * @param type On success, type of the map. Unchanged on failure. Can't be
+ *        NULL.
+ * @return 0 on success, or `-EINVAL` if libbpfilter doesn't create maps with
+ *         this name.
+ */
+static int _bf_map_type_from_name(const char *name, enum bf_map_type *type)
 {
     const size_t prefix_len = sizeof(BF_SET_MAP_PREFIX) - 1;
 
-    switch (type) {
-    case BF_MAP_TYPE_COUNTERS:
-        return bf_streq(name, BF_COUNTER_MAP_NAME);
-    case BF_MAP_TYPE_PRINTER:
-        return bf_streq(name, BF_PRINTER_MAP_NAME);
-    case BF_MAP_TYPE_LOG:
-        return bf_streq(name, BF_LOG_MAP_NAME);
-    case BF_MAP_TYPE_STATE:
-        return bf_streq(name, BF_STATE_MAP_NAME);
-    case BF_MAP_TYPE_SET:
-        if (!bf_strneq(name, BF_SET_MAP_PREFIX, prefix_len))
-            return false;
-        name += prefix_len;
-        return strlen(name) == 4 && strspn(name, "0123456789abcdef") == 4;
-    default:
-        return false;
+    assert(name);
+    assert(type);
+
+    if (bf_streq(name, BF_COUNTER_MAP_NAME)) {
+        *type = BF_MAP_TYPE_COUNTERS;
+    } else if (bf_streq(name, BF_PRINTER_MAP_NAME)) {
+        *type = BF_MAP_TYPE_PRINTER;
+    } else if (bf_streq(name, BF_LOG_MAP_NAME)) {
+        *type = BF_MAP_TYPE_LOG;
+    } else if (bf_streq(name, BF_STATE_MAP_NAME)) {
+        *type = BF_MAP_TYPE_STATE;
+    } else if (bf_streq(name, BF_CTX_MAP_NAME)) {
+        *type = BF_MAP_TYPE_CTX;
+    } else if (bf_streq(name, BF_HOOKOPTS_MAP_NAME)) {
+        *type = BF_MAP_TYPE_HOOKOPTS;
+    } else if (bf_strneq(name, BF_SET_MAP_PREFIX, prefix_len) &&
+               strlen(name + prefix_len) == 8 &&
+               strspn(name + prefix_len, "0123456789abcdef") == 8) {
+        *type = BF_MAP_TYPE_SET;
+    } else {
+        return -EINVAL;
     }
+
+    return 0;
 }
 
-int bf_map_new_from_pack(struct bf_map **map, int dir_fd, bf_rpack_node_t node)
+int bf_map_new_from_id(struct bf_map **map, uint32_t id)
 {
     _free_bf_map_ struct bf_map *_map = NULL;
-    _cleanup_free_ char *name = NULL;
+    struct bpf_map_info info;
     int r;
 
     assert(map);
-
-    if (dir_fd < 0)
-        return bf_err_r(-EBADFD, "dir_fd is invalid");
 
     _map = malloc(sizeof(*_map));
     if (!_map)
@@ -288,43 +307,40 @@ int bf_map_new_from_pack(struct bf_map **map, int dir_fd, bf_rpack_node_t node)
 
     _map->fd = -1;
 
-    r = bf_rpack_kv_str(node, "name", &name);
-    if (r)
-        return bf_rpack_key_err(r, "bf_map.name");
-    bf_strncpy(_map->name, BPF_OBJ_NAME_LEN, name);
-
-    r = bf_rpack_kv_enum(node, "type", &_map->type, 0, _BF_MAP_TYPE_MAX);
-    if (r)
-        return bf_rpack_key_err(r, "bf_map.type");
-    if (!_bf_map_name_is_valid(_map->type, name))
-        return bf_err_r(-EINVAL, "invalid BPF map name '%s'", name);
-
-    r = bf_rpack_kv_enum(node, "bpf_type", &_map->bpf_type, 0,
-                         __MAX_BPF_MAP_TYPE);
-    if (r)
-        return bf_rpack_key_err(r, "bf_map.bpf_type");
-
-    r = bf_rpack_kv_size(node, "key_size", &_map->key_size);
-    if (r)
-        return bf_rpack_key_err(r, "bf_map.key_size");
-
-    r = bf_rpack_kv_size(node, "value_size", &_map->value_size);
-    if (r)
-        return bf_rpack_key_err(r, "bf_map.value_size");
-
-    r = bf_rpack_kv_size(node, "n_elems", &_map->n_elems);
-    if (r)
-        return bf_rpack_key_err(r, "bf_map.n_elems");
-    if (_map->n_elems == 0)
-        return bf_err_r(-EINVAL, "bf_map should not have 0 elements");
-
-    r = bf_bpf_obj_get(_map->name, dir_fd, &_map->fd);
+    r = bf_bpf_map_get_fd_by_id(id, &_map->fd);
     if (r < 0)
-        return bf_err_r(r, "failed to open pinned BPF map '%s'", _map->name);
+        return bf_err_r(r, "failed to open BPF map %u", id);
+
+    r = bf_bpf_map_get_info(_map->fd, &info);
+    if (r < 0)
+        return bf_err_r(r, "failed to get info of BPF map %u", id);
+
+    r = _bf_map_type_from_name(info.name, &_map->type);
+    if (r)
+        return bf_err_r(r, "invalid BPF map name '%s'", info.name);
+
+    bf_strncpy(_map->name, BPF_OBJ_NAME_LEN, info.name);
+    _map->bpf_type = info.type;
+    _map->key_size = info.key_size;
+    _map->value_size = info.value_size;
+    _map->n_elems = info.max_entries;
 
     *map = TAKE_PTR(_map);
 
     return 0;
+}
+
+bool bf_map_fits_set(const struct bf_map *map, const struct bf_set *set,
+                     size_t n_elems, size_t value_size)
+{
+    assert(map);
+    assert(set);
+
+    return map->type == BF_MAP_TYPE_SET &&
+           map->bpf_type == (set->use_trie ? BF_BPF_MAP_TYPE_LPM_TRIE :
+                                             BF_BPF_MAP_TYPE_HASH) &&
+           map->key_size == set->elem_size && map->value_size == value_size &&
+           map->n_elems == n_elems;
 }
 
 int bf_map_dup(struct bf_map **map, const struct bf_map *src)
@@ -362,21 +378,6 @@ void bf_map_free(struct bf_map **map)
     BF_FREEP(map);
 }
 
-int bf_map_pack(const struct bf_map *map, bf_wpack_t *pack)
-{
-    assert(map);
-    assert(pack);
-
-    bf_wpack_kv_str(pack, "name", map->name);
-    bf_wpack_kv_enum(pack, "type", map->type);
-    bf_wpack_kv_enum(pack, "bpf_type", map->bpf_type);
-    bf_wpack_kv_u64(pack, "key_size", map->key_size);
-    bf_wpack_kv_u64(pack, "value_size", map->value_size);
-    bf_wpack_kv_u64(pack, "n_elems", map->n_elems);
-
-    return bf_wpack_is_valid(pack) ? 0 : -EINVAL;
-}
-
 static const char *_bf_map_type_to_str(enum bf_map_type type)
 {
     static const char *type_strs[] = {
@@ -386,6 +387,7 @@ static const char *_bf_map_type_to_str(enum bf_map_type type)
         [BF_MAP_TYPE_SET] = "BF_MAP_TYPE_SET",
         [BF_MAP_TYPE_CTX] = "BF_MAP_TYPE_CTX",
         [BF_MAP_TYPE_STATE] = "BF_MAP_TYPE_STATE",
+        [BF_MAP_TYPE_HOOKOPTS] = "BF_MAP_TYPE_HOOKOPTS",
     };
 
     static_assert_enum_mapping(type_strs, _BF_MAP_TYPE_MAX);
@@ -426,35 +428,6 @@ void bf_map_dump(const struct bf_map *map, prefix_t *prefix)
     DUMP(prefix, "fd: %d", map->fd);
 
     bf_dump_prefix_pop(prefix);
-}
-
-int bf_map_pin(const struct bf_map *map, int dir_fd)
-{
-    int r;
-
-    assert(map);
-
-    r = bf_bpf_obj_pin(map->name, map->fd, dir_fd);
-    if (r < 0)
-        return bf_err_r(r, "failed to pin BPF map '%s'", map->name);
-
-    return 0;
-}
-
-void bf_map_unpin(const struct bf_map *map, int dir_fd)
-{
-    int r;
-
-    assert(map);
-
-    r = unlinkat(dir_fd, map->name, 0);
-    if (r < 0 && errno != ENOENT) {
-        // Do not warn on ENOENT, we want the file to be gone!
-        bf_warn_r(
-            errno,
-            "failed to unlink BPF map '%s', assuming the map is not pinned",
-            map->name);
-    }
 }
 
 int bf_map_set_elem(const struct bf_map *map, void *key, void *value)

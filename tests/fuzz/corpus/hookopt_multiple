@@ -1,1 +1,1 @@
-chain test BF_HOOK_NF_LOCAL_IN {ifindex=1,priorities=10-20} ACCEPT
+chain test BF_HOOK_NF_LOCAL_IN {ifindex=1,priority=10} ACCEPT

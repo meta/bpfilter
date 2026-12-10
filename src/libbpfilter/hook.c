@@ -290,71 +290,44 @@ static void _bf_hookopts_family_dump(const struct bf_hookopts *hookopts,
     DUMP(prefix, "family: <deprecated>");
 }
 
-static int _bf_hookopts_priorities_parse(struct bf_hookopts *hookopts,
-                                         const char *raw_opt)
+static int _bf_hookopts_priority_parse(struct bf_hookopts *hookopts,
+                                       const char *raw_opt)
 {
-    unsigned long priorities[2];
-    _cleanup_free_ char *copy = NULL;
-    char *right, *end;
+    unsigned long priority;
+    char *end;
 
     assert(hookopts);
     assert(raw_opt);
 
-    if (hookopts->used_opts & BF_FLAG(BF_HOOKOPTS_PRIORITIES))
-        return bf_err_r(-EEXIST, "priorities= is defined multiple times");
-
-    copy = strdup(raw_opt);
-    if (!copy)
-        return -ENOMEM;
-
-    end = copy + strlen(copy);
-
-    right = strchr(copy, '-');
-    if (!right)
-        goto err_parsing;
-
-    *right = '\0';
-    ++right;
-    if (end <= right)
-        goto err_parsing;
+    if (hookopts->used_opts & BF_FLAG(BF_HOOKOPTS_PRIORITY))
+        return bf_err_r(-EEXIST, "priority= is defined multiple times");
 
     errno = 0;
-    priorities[0] = strtoul(copy, NULL, 0);
-    if (errno != 0)
-        goto err_parsing;
+    priority = strtoul(raw_opt, &end, 0);
+    if (errno != 0 || end == raw_opt || *end != '\0') {
+        return bf_err_r(-EINVAL, "failed to parse '%s', expecting '$INT'",
+                        raw_opt);
+    }
 
-    priorities[1] = strtoul(right, NULL, 0);
-    if (errno != 0)
-        goto err_parsing;
+    if (priority > INT_MAX)
+        return bf_err_r(-EINVAL, "priority can't be bigger than %d", INT_MAX);
 
-    if (priorities[0] > INT_MAX || priorities[1] > INT_MAX)
-        return bf_err_r(-EINVAL, "priorities can't be bigger than %d", INT_MAX);
+    if (!priority)
+        return bf_err_r(-EINVAL, "priority can't be 0");
 
-    if (priorities[0] == priorities[1])
-        return bf_err_r(-EINVAL, "priorities must be different");
-
-    if (!priorities[0] || !priorities[1])
-        return bf_err_r(-EINVAL, "priorities can't be 0");
-
-    hookopts->priorities[0] = (int)priorities[0];
-    hookopts->priorities[1] = (int)priorities[1];
-    hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_PRIORITIES);
+    hookopts->priority = (int)priority;
+    hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_PRIORITY);
 
     return 0;
-
-err_parsing:
-    return bf_err_r(-EINVAL, "failed to parse '%s', expecting '$INT-$INT'",
-                    raw_opt);
 }
 
-static void _bf_hookopts_priorities_dump(const struct bf_hookopts *hookopts,
-                                         prefix_t *prefix)
+static void _bf_hookopts_priority_dump(const struct bf_hookopts *hookopts,
+                                       prefix_t *prefix)
 {
     assert(hookopts);
     assert(prefix);
 
-    DUMP(prefix, "priorities: %d, %d", hookopts->priorities[0],
-         hookopts->priorities[1]);
+    DUMP(prefix, "priority: %d", hookopts->priority);
 }
 
 static struct bf_hookopts_ops
@@ -396,14 +369,14 @@ static struct bf_hookopts_ops
             .parse = _bf_hookopts_family_parse,
             .dump = _bf_hookopts_family_dump,
         },
-    [BF_HOOKOPTS_PRIORITIES] =
+    [BF_HOOKOPTS_PRIORITY] =
         {
-            .name = "priorities",
-            .type = BF_HOOKOPTS_PRIORITIES,
+            .name = "priority",
+            .type = BF_HOOKOPTS_PRIORITY,
             .required_by = BF_FLAGS(BF_FLAVOR_NF),
             .supported_by = 0,
-            .parse = _bf_hookopts_priorities_parse,
-            .dump = _bf_hookopts_priorities_dump,
+            .parse = _bf_hookopts_priority_parse,
+            .dump = _bf_hookopts_priority_dump,
         },
 };
 
@@ -485,29 +458,15 @@ int bf_hookopts_new_from_pack(struct bf_hookopts **hookopts,
         _hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_FAMILY);
     }
 
-    r = bf_rpack_kv_node(node, "priorities", &child);
+    r = bf_rpack_kv_node(node, "priority", &child);
     if (r)
-        return bf_rpack_key_err(r, "bf_hookopts.priorities");
+        return bf_rpack_key_err(r, "bf_hookopts.priority");
     if (!bf_rpack_is_nil(child)) {
-        bf_rpack_node_t child, p_node;
-
-        r = bf_rpack_kv_array(node, "priorities", &child);
+        r = bf_rpack_int(child, &_hookopts->priority);
         if (r)
-            return bf_rpack_key_err(r, "bf_hookopts.priorities");
-        if (bf_rpack_array_count(child) != 2) {
-            return bf_err_r(
-                -EINVAL, "bf_hookopts.priorities pack expects only 2 values");
-        }
+            return bf_rpack_key_err(r, "bf_hookopts.priority");
 
-        bf_rpack_array_foreach (child, p_node) {
-            r = bf_rpack_int(p_node, &_hookopts->priorities[i]);
-            if (r) {
-                return bf_rpack_key_err(
-                    r, "failed to unpack bf_hookopts.priorities value");
-            }
-        }
-
-        _hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_PRIORITIES);
+        _hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_PRIORITY);
     }
 
     *hookopts = TAKE_PTR(_hookopts);
@@ -551,14 +510,10 @@ int bf_hookopts_pack(const struct bf_hookopts *hookopts, bf_wpack_t *pack)
     else
         bf_wpack_kv_nil(pack, "family");
 
-    if (bf_hookopts_is_used(hookopts, BF_HOOKOPTS_PRIORITIES)) {
-        bf_wpack_open_array(pack, "priorities");
-        bf_wpack_int(pack, hookopts->priorities[0]);
-        bf_wpack_int(pack, hookopts->priorities[1]);
-        bf_wpack_close_array(pack);
-    } else {
-        bf_wpack_kv_nil(pack, "priorities");
-    }
+    if (bf_hookopts_is_used(hookopts, BF_HOOKOPTS_PRIORITY))
+        bf_wpack_kv_int(pack, "priority", hookopts->priority);
+    else
+        bf_wpack_kv_nil(pack, "priority");
 
     return bf_wpack_is_valid(pack) ? 0 : -EINVAL;
 }

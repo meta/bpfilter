@@ -7,6 +7,7 @@
 
 #include <linux/limits.h>
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -52,8 +53,8 @@ static void discover_skips_corrupt(void **state)
                    tmpdir->dir_path);
     (void)mkdir(pindir_path, 0755);
 
-    /* Create a chain dir without a `bf_ctx` map: it should be warn-and-skipped
-     * during discovery. */
+    /* Create a chain dir without a pinned link or program: it should be
+     * skipped during discovery. */
     (void)snprintf(dir_path, sizeof(dir_path), "%s/bpfilter/orphan_chain",
                    tmpdir->dir_path);
     assert_ok(mkdir(dir_path, 0755));
@@ -89,11 +90,11 @@ static void restore_corrupt_returns_error(void **state)
                    tmpdir->dir_path);
     assert_ok(mkdir(dir_path, 0755));
 
-    /* Chain dir exists but the `bf_ctx` map is missing: bf_state_restore
-     * fails, and the error must be propagated (not swallowed as -ENOENT). */
+    /* Chain dir exists but holds no pinned link or program: there is no
+     * chain to restore. */
     assert_ok(bf_lock_init_for_chain(&lock, "broken", BF_LOCK_READ,
                                      BF_LOCK_READ, false));
-    assert_err(bf_state_restore(&lock, &chain, &handle));
+    assert_int_equal(bf_state_restore(&lock, &chain, &handle), -ENOENT);
     assert_null(chain);
     assert_null(handle);
 }

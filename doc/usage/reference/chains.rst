@@ -27,7 +27,7 @@ Example
 
 .. code-block:: text
 
-    chain block_destination BF_HOOK_NF_LOCAL_OUT{priorities=101-102} ACCEPT
+    chain block_destination BF_HOOK_NF_LOCAL_OUT{priority=101} ACCEPT
         rule
             ip4.daddr eq 192.0.2.1
             counter

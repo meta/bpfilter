@@ -279,42 +279,28 @@ static void hookopts_parse_family(void **state)
     }
 }
 
-static void hookopts_parse_priorities(void **state)
+static void hookopts_parse_priority(void **state)
 {
     (void)state;
 
-    // Test valid priorities
+    // Test valid priority
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-        char opt[] = "priorities=100-200";
+        char opt[] = "priority=100";
         assert_ok(bf_hookopts_new(&hookopts));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt));
-        assert_int_equal(hookopts->priorities[0], 100);
-        assert_int_equal(hookopts->priorities[1], 200);
-        assert_true(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_PRIORITIES));
-    }
-
-    // Test reverse order
-    {
-        _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-        char opt[] = "priorities=200-100";
-        assert_ok(bf_hookopts_new(&hookopts));
-        assert_ok(bf_hookopts_parse_opt(hookopts, opt));
-        assert_int_equal(hookopts->priorities[0], 200);
-        assert_int_equal(hookopts->priorities[1], 100);
+        assert_int_equal(hookopts->priority, 100);
+        assert_true(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_PRIORITY));
     }
 
     // Test invalid formats
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-        char opt1[] = "priorities=100";
-        char opt2[] = "priorities=100-";
-        char opt3[] = "priorities=-100";
-        char opt4[] = "priorities=a-b";
-        char opt5[] = "priorities=100-a";
-        char opt6[] = "priorities=100-100";
-        char opt7[] = "priorities=0-100";
-        char opt8[] = "priorities=100-0";
+        char opt1[] = "priority=100-200";
+        char opt2[] = "priority=a";
+        char opt3[] = "priority=100a";
+        char opt4[] = "priority=0";
+        char opt5[] = "priority=2147483648";
 
         assert_ok(bf_hookopts_new(&hookopts));
         assert_err(bf_hookopts_parse_opt(hookopts, opt1));
@@ -322,9 +308,6 @@ static void hookopts_parse_priorities(void **state)
         assert_err(bf_hookopts_parse_opt(hookopts, opt3));
         assert_err(bf_hookopts_parse_opt(hookopts, opt4));
         assert_err(bf_hookopts_parse_opt(hookopts, opt5));
-        assert_err(bf_hookopts_parse_opt(hookopts, opt6));
-        assert_err(bf_hookopts_parse_opt(hookopts, opt7));
-        assert_err(bf_hookopts_parse_opt(hookopts, opt8));
     }
 }
 
@@ -490,7 +473,7 @@ static void hookopts_validate_nf(void **state)
 {
     (void)state;
 
-    // Netfilter requires family and priorities
+    // Netfilter requires family and priority
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
         assert_ok(bf_hookopts_new(&hookopts));
@@ -506,11 +489,11 @@ static void hookopts_validate_nf(void **state)
         assert_err(bf_hookopts_validate(hookopts, BF_HOOK_NF_PRE_ROUTING));
     }
 
-    // With family and priorities, should be valid
+    // With family and priority, should be valid
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
         char opt1[] = "family=inet4";
-        char opt2[] = "priorities=100-200";
+        char opt2[] = "priority=100";
         assert_ok(bf_hookopts_new(&hookopts));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt1));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt2));
@@ -534,7 +517,7 @@ static void hookopts_pack_and_unpack(void **state)
     char opt1[] = "ifindex=42";
     char opt2[] = "cgpath=/sys/fs/cgroup";
     char opt3[] = "family=inet4";
-    char opt4[] = "priorities=100-200";
+    char opt4[] = "priority=100";
 
     (void)state;
 
@@ -561,8 +544,7 @@ static void hookopts_pack_and_unpack(void **state)
     assert_int_equal(destination->ifindex, source->ifindex);
     assert_string_equal(destination->cgpath, source->cgpath);
     assert_int_equal(destination->family, source->family);
-    assert_int_equal(destination->priorities[0], source->priorities[0]);
-    assert_int_equal(destination->priorities[1], source->priorities[1]);
+    assert_int_equal(destination->priority, source->priority);
     assert_int_equal(destination->used_opts, source->used_opts);
 }
 
@@ -621,7 +603,7 @@ static void hookopts_dump_all_options(void **state)
     char opt1[] = "ifindex=42";
     char opt2[] = "cgpath=/sys/fs/cgroup";
     char opt3[] = "family=inet4";
-    char opt4[] = "priorities=100-200";
+    char opt4[] = "priority=100";
     prefix_t prefix = {};
 
     (void)state;
@@ -667,19 +649,19 @@ static void hookopts_dump_cgpath(void **state)
     bf_hookopts_dump(hookopts, &prefix);
 }
 
-static void hookopts_dump_priorities(void **state)
+static void hookopts_dump_priority(void **state)
 {
     _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-    char opt[] = "priorities=100-200";
+    char opt[] = "priority=100";
     prefix_t prefix = {};
 
     (void)state;
 
-    // Create hookopts with priorities
+    // Create hookopts with a priority
     assert_ok(bf_hookopts_new(&hookopts));
     assert_ok(bf_hookopts_parse_opt(hookopts, opt));
 
-    // Verify dump with priorities doesn't crash
+    // Verify dump with a priority doesn't crash
     bf_hookopts_dump(hookopts, &prefix);
 }
 
@@ -690,7 +672,7 @@ static void hookopts_parse_opts_list(void **state)
     bf_list_ops free_ops = bf_list_ops_default(bf_freep, NULL);
     char *opt1 = strdup("ifindex=42");
     char *opt2 = strdup("family=inet4");
-    char *opt3 = strdup("priorities=100-200");
+    char *opt3 = strdup("priority=100");
 
     (void)state;
 
@@ -710,10 +692,9 @@ static void hookopts_parse_opts_list(void **state)
 
     // Verify all options were parsed (family is deprecated so not set)
     assert_int_equal(hookopts->ifindex, 42);
-    assert_int_equal(hookopts->priorities[0], 100);
-    assert_int_equal(hookopts->priorities[1], 200);
+    assert_int_equal(hookopts->priority, 100);
     assert_true(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFINDEX));
-    assert_true(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_PRIORITIES));
+    assert_true(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_PRIORITY));
 }
 
 static void hookopts_parse_opts_empty_list(void **state)
@@ -745,7 +726,7 @@ int main(void)
         cmocka_unit_test(hookopts_parse_ifindex),
         cmocka_unit_test(hookopts_parse_cgpath),
         cmocka_unit_test(hookopts_parse_family),
-        cmocka_unit_test(hookopts_parse_priorities),
+        cmocka_unit_test(hookopts_parse_priority),
         cmocka_unit_test(hookopts_parse_unknown),
         cmocka_unit_test(hookopts_parse_invalid_format),
         cmocka_unit_test(hookopts_validate_xdp),
@@ -759,7 +740,7 @@ int main(void)
         cmocka_unit_test(hookopts_dump_all_options),
         cmocka_unit_test(hookopts_dump_empty),
         cmocka_unit_test(hookopts_dump_cgpath),
-        cmocka_unit_test(hookopts_dump_priorities),
+        cmocka_unit_test(hookopts_dump_priority),
         cmocka_unit_test(hookopts_parse_opts_list),
         cmocka_unit_test(hookopts_parse_opts_empty_list),
     };

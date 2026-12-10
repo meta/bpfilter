@@ -15,13 +15,12 @@
 #include <bpfilter/chain.h>
 #include <bpfilter/ctx.h>
 #include <bpfilter/helper.h>
+#include <bpfilter/hook.h>
 #include <bpfilter/logger.h>
 
 #include "cgen/handle.h"
 #include "cgen/prog/map.h"
 #include "core/lock.h"
-
-#define _BF_STATE_TMP_PIN_NAME "bf_ctx_tmp"
 
 static void _bf_state_free_dir(DIR **dir)
 {
@@ -31,127 +30,155 @@ static void _bf_state_free_dir(DIR **dir)
 
 #define _free_dir_ __attribute__((cleanup(_bf_state_free_dir)))
 
-int bf_state_pack(const struct bf_chain *chain, const struct bf_handle *handle,
-                  bf_wpack_t *pack)
+/**
+ * @brief Store serialized data in a new map bound to a program.
+ *
+ * The map is a single-entry array, sized for the data. The program holds
+ * it once it's bound: the map lives as long as the program, and is found
+ * from it.
+ *
+ * @param handle Handle with a loaded program. Can't be NULL.
+ * @param name Name of the map. Can't be NULL.
+ * @param type Type of the map.
+ * @param pack Serialized data to store. Can't be NULL.
+ * @param map On success, the new map, owned by the caller. Unchanged on
+ *        failure. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+static int _bf_state_bind_pack(const struct bf_handle *handle, const char *name,
+                               enum bf_map_type type, bf_wpack_t *pack,
+                               struct bf_map **map)
 {
-    int r;
-
-    assert(chain);
-    assert(handle);
-    assert(pack);
-
-    bf_wpack_open_object(pack, "chain");
-    bf_chain_pack(chain, pack);
-    bf_wpack_close_object(pack);
-
-    bf_wpack_open_object(pack, "handle");
-    r = bf_handle_pack(handle, pack);
-    if (r)
-        return r;
-    bf_wpack_close_object(pack);
-
-    return bf_wpack_is_valid(pack) ? 0 : -EINVAL;
-}
-
-int bf_state_persist(struct bf_lock *lock, const struct bf_chain *chain,
-                     const struct bf_handle *handle)
-{
-    _free_bf_wpack_ bf_wpack_t *pack = NULL;
-    _free_bf_map_ struct bf_map *map = NULL;
+    _free_bf_map_ struct bf_map *_map = NULL;
     const void *data;
     size_t data_len;
     uint32_t key = 0;
-    int dir_fd;
     int r;
 
-    assert(lock);
+    assert(handle);
+    assert(name);
+    assert(pack);
+    assert(map);
+
+    r = bf_wpack_get_data(pack, &data, &data_len);
+    if (r)
+        return bf_err_r(r, "failed to get serialized data for map '%s'", name);
+
+    r = bf_map_new(&_map, name, type, sizeof(key), data_len, 1);
+    if (r)
+        return bf_err_r(r, "failed to create map '%s'", name);
+
+    r = bf_map_set_elem(_map, &key, (void *)data);
+    if (r)
+        return bf_err_r(r, "failed to write map '%s'", name);
+
+    r = bf_bpf_prog_bind_map(handle->prog_fd, _map->fd);
+    if (r)
+        return bf_err_r(r, "failed to bind map '%s' to the program", name);
+
+    *map = TAKE_PTR(_map);
+
+    return 0;
+}
+
+/**
+ * @brief Read the serialized data stored by `_bf_state_bind_pack()`.
+ *
+ * @param map Map to read. Can't be NULL.
+ * @param data On success, the content of the map, owned by the caller. Its
+ *        size is `map->value_size`. Unchanged on failure. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+static int _bf_state_read_map(const struct bf_map *map, void **data)
+{
+    _cleanup_free_ void *_data = NULL;
+    uint32_t key = 0;
+    int r;
+
+    assert(map);
+    assert(data);
+
+    // The value is read with a 4-byte key into a buffer of `value_size` bytes.
+    if (map->bpf_type != BF_BPF_MAP_TYPE_ARRAY ||
+        map->key_size != sizeof(key) || map->value_size == 0)
+        return bf_err_r(-EINVAL, "map '%s' is not a valid state map",
+                        map->name);
+
+    _data = malloc(map->value_size);
+    if (!_data)
+        return -ENOMEM;
+
+    r = bf_bpf_map_lookup_elem(map->fd, &key, _data);
+    if (r)
+        return bf_err_r(r, "failed to read map '%s'", map->name);
+
+    *data = TAKE_PTR(_data);
+
+    return 0;
+}
+
+int bf_state_persist_hookopts(struct bf_handle *handle,
+                              const struct bf_hookopts *hookopts)
+{
+    _free_bf_wpack_ bf_wpack_t *pack = NULL;
+    int r;
+
+    assert(handle);
+    assert(hookopts);
+
+    if (handle->hookopts)
+        return bf_err_r(-EEXIST, "the hook options are already persisted");
+
+    r = bf_wpack_new(&pack);
+    if (r)
+        return bf_err_r(r, "failed to create wpack for hook options");
+
+    r = bf_hookopts_pack(hookopts, pack);
+    if (r)
+        return bf_err_r(r, "failed to pack hook options");
+
+    return _bf_state_bind_pack(handle, BF_HOOKOPTS_MAP_NAME,
+                               BF_MAP_TYPE_HOOKOPTS, pack, &handle->hookopts);
+}
+
+int bf_state_persist(const struct bf_chain *chain, struct bf_handle *handle,
+                     const struct bf_hookopts *hookopts)
+{
+    _free_bf_wpack_ bf_wpack_t *pack = NULL;
+    int r;
+
     assert(chain);
     assert(handle);
 
-    dir_fd = lock->chain_fd;
+    if (handle->ctx)
+        return bf_err_r(-EEXIST, "the chain is already persisted");
 
     r = bf_wpack_new(&pack);
     if (r)
         return bf_err_r(r, "failed to create wpack for chain state");
 
-    r = bf_state_pack(chain, handle, pack);
+    r = bf_chain_pack(chain, pack);
     if (r)
         return bf_err_r(r, "failed to pack chain state");
 
-    r = bf_wpack_get_data(pack, &data, &data_len);
-    if (r)
-        return bf_err_r(r, "failed to get data from chain state wpack");
-
-    r = bf_map_new(&map, BF_STATE_PIN_NAME, BF_MAP_TYPE_CTX, sizeof(uint32_t),
-                   data_len, 1);
-    if (r)
-        return bf_err_r(r, "failed to create context map");
-
-    r = bf_map_set_elem(map, &key, (void *)data);
-    if (r)
-        return bf_err_r(r, "failed to write context to map");
-
-    // Remove stale temporary pin if present.
-    unlinkat(dir_fd, _BF_STATE_TMP_PIN_NAME, 0);
-
-    r = bf_bpf_obj_pin(_BF_STATE_TMP_PIN_NAME, map->fd, dir_fd);
-    if (r)
-        return bf_err_r(r, "failed to pin context map");
-
-    r = renameat(dir_fd, _BF_STATE_TMP_PIN_NAME, dir_fd, BF_STATE_PIN_NAME);
-    if (r) {
-        r = -errno;
-        unlinkat(dir_fd, _BF_STATE_TMP_PIN_NAME, 0);
-        return bf_err_r(r, "failed to atomically replace context map pin");
-    }
-
-    return 0;
-}
-
-static int _bf_state_unpack(struct bf_lock *lock, bf_rpack_node_t node,
-                            struct bf_chain **chain, struct bf_handle **handle)
-{
-    _free_bf_chain_ struct bf_chain *_chain = NULL;
-    _free_bf_handle_ struct bf_handle *_handle = NULL;
-    bf_rpack_node_t child;
-    int r;
-
-    r = bf_rpack_kv_obj(node, "chain", &child);
-    if (r)
-        return bf_rpack_key_err(r, "state.chain");
-
-    r = bf_chain_new_from_pack(&_chain, child);
-    if (r)
-        return bf_rpack_key_err(r, "state.chain");
-
-    if (!bf_streq(_chain->name, lock->chain_name)) {
-        return bf_err_r(-EINVAL,
-                        "serialized chain '%s' doesn't match directory '%s'",
-                        _chain->name, lock->chain_name);
-    }
-
-    r = bf_rpack_kv_node(node, "handle", &child);
-    if (r)
-        return bf_rpack_key_err(r, "state.handle");
-
-    r = bf_handle_new_from_pack(&_handle, lock, child);
+    r = _bf_state_bind_pack(handle, BF_CTX_MAP_NAME, BF_MAP_TYPE_CTX, pack,
+                            &handle->ctx);
     if (r)
         return r;
 
-    *chain = TAKE_PTR(_chain);
-    *handle = TAKE_PTR(_handle);
-
-    return 0;
+    return hookopts ? bf_state_persist_hookopts(handle, hookopts) : 0;
 }
 
 int bf_state_restore(struct bf_lock *lock, struct bf_chain **chain,
                      struct bf_handle **handle)
 {
     _free_bf_rpack_ bf_rpack_t *pack = NULL;
-    _cleanup_close_ int map_fd = -1;
+    _free_bf_rpack_ bf_rpack_t *hookopts_pack = NULL;
+    _free_bf_chain_ struct bf_chain *_chain = NULL;
+    _free_bf_handle_ struct bf_handle *_handle = NULL;
+    _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
     _cleanup_free_ void *data = NULL;
-    struct bpf_map_info info;
-    uint32_t key = 0;
+    _cleanup_free_ void *hookopts_data = NULL;
     int r;
 
     assert(chain);
@@ -161,45 +188,73 @@ int bf_state_restore(struct bf_lock *lock, struct bf_chain **chain,
     if (!bf_ctx_is_setup())
         return bf_err_r(-EINVAL, "context is not initialized");
 
-    r = bf_bpf_obj_get(BF_STATE_PIN_NAME, lock->chain_fd, &map_fd);
-    if (r < 0) {
-        return bf_err_r(r, "failed to open pinned context map of chain '%s'",
-                        lock->chain_name);
-    }
-
-    r = bf_bpf_map_get_info(map_fd, &info);
+    r = bf_handle_new_from_pin(&_handle, lock);
     if (r) {
-        return bf_err_r(r, "failed to get context map info of chain '%s'",
+        return bf_err_r(r, "failed to restore the BPF objects of chain '%s'",
                         lock->chain_name);
     }
 
-    if (info.value_size == 0) {
-        return bf_err_r(-EINVAL,
-                        "invalid serialized context size for chain '%s'",
+    if (!_handle->ctx) {
+        return bf_err_r(-EINVAL, "chain '%s' has no serialized context",
                         lock->chain_name);
     }
 
-    data = malloc(info.value_size);
-    if (!data)
-        return -ENOMEM;
-
-    r = bf_bpf_map_lookup_elem(map_fd, &key, data);
+    r = _bf_state_read_map(_handle->ctx, &data);
     if (r) {
-        return bf_err_r(r, "failed to read context of chain '%s' from map",
+        return bf_err_r(r, "failed to read context of chain '%s'",
                         lock->chain_name);
     }
 
-    r = bf_rpack_new(&pack, data, info.value_size);
+    r = bf_rpack_new(&pack, data, _handle->ctx->value_size);
     if (r) {
         return bf_err_r(r, "failed to create rpack for state of chain '%s'",
                         lock->chain_name);
     }
 
-    r = _bf_state_unpack(lock, bf_rpack_root(pack), chain, handle);
+    r = bf_chain_new_from_pack(&_chain, bf_rpack_root(pack));
     if (r) {
         return bf_err_r(r, "failed to deserialize state of chain '%s'",
                         lock->chain_name);
     }
+
+    if (!bf_streq(_chain->name, lock->chain_name)) {
+        return bf_err_r(-EINVAL,
+                        "serialized chain '%s' doesn't match directory '%s'",
+                        _chain->name, lock->chain_name);
+    }
+
+    // Only an attached chain has hook options
+    if (_handle->hookopts) {
+        r = _bf_state_read_map(_handle->hookopts, &hookopts_data);
+        if (r) {
+            return bf_err_r(r, "failed to read hook options of chain '%s'",
+                            lock->chain_name);
+        }
+
+        r = bf_rpack_new(&hookopts_pack, hookopts_data,
+                         _handle->hookopts->value_size);
+        if (r) {
+            return bf_err_r(
+                r, "failed to create rpack for hook options of chain '%s'",
+                lock->chain_name);
+        }
+
+        r = bf_hookopts_new_from_pack(&hookopts, bf_rpack_root(hookopts_pack));
+        if (r) {
+            return bf_err_r(r,
+                            "failed to deserialize hook options of chain '%s'",
+                            lock->chain_name);
+        }
+    }
+
+    r = bf_handle_restore_link(_handle, lock, _chain->hook, &hookopts);
+    if (r) {
+        return bf_err_r(r, "failed to restore the link of chain '%s'",
+                        lock->chain_name);
+    }
+
+    *chain = TAKE_PTR(_chain);
+    *handle = TAKE_PTR(_handle);
 
     return 0;
 }
@@ -225,8 +280,7 @@ int bf_state_discover(struct bf_lock *lock, bf_list **chains, bf_list **handles)
     if (r)
         return bf_err_r(r, "failed to allocate chain list");
 
-    r = bf_list_new(&_handles,
-                    &bf_list_ops_default(bf_handle_free, bf_handle_pack));
+    r = bf_list_new(&_handles, &bf_list_ops_default(bf_handle_free, NULL));
     if (r)
         return bf_err_r(r, "failed to allocate handle list");
 

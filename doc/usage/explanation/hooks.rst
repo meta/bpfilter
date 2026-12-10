@@ -23,7 +23,7 @@ Netfilter chains are not attached to an interface: they follow the packet throug
 - **Local output**: packets sent by the local host.
 - **Post-routing**: outgoing packets, after the routing decision.
 
-Instead of an interface index, a Netfilter chain needs priorities, and it needs two of them: this is how bpfilter is able to update the chain atomically. The chain will be attached to both the IPv4 and IPv6 families: your matchers decide which packets the rules apply to.
+Instead of an interface index, a Netfilter chain uses a priority, which orders it among the other programs attached to the same hook. Netfilter can't replace an attached program, so when you update the chain, bpfilter attaches the new program with a free neighbouring priority for a short time, then moves it to the chain's priority: the hook is never left unfiltered. If the move fails, the chain stays attached with the neighbouring priority. The chain will be attached to both the IPv4 and IPv6 families: your matchers decide which packets the rules apply to.
 
 For a group of processes: cgroups
 ---------------------------------

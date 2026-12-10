@@ -27,6 +27,10 @@ enum bf_map_type
      * flat array of `bf_rule_state` entries, indexed by rule position. */
     BF_MAP_TYPE_STATE,
 
+    /** Single-entry array map holding the serialized hook options of an
+     * attached chain. */
+    BF_MAP_TYPE_HOOKOPTS,
+
     _BF_MAP_TYPE_MAX,
 };
 
@@ -36,6 +40,8 @@ enum bf_map_type
 #define BF_PRINTER_MAP_NAME "bf_pmap"
 #define BF_LOG_MAP_NAME "bf_lmap"
 #define BF_STATE_MAP_NAME "bf_smap"
+#define BF_CTX_MAP_NAME "bf_ctx"
+#define BF_HOOKOPTS_MAP_NAME "bf_hookopts"
 #define BF_SET_MAP_PREFIX "bf_set_"
 
 struct bf_map
@@ -91,20 +97,31 @@ int bf_map_new_from_set(struct bf_map **map, const char *name,
                         size_t value_size);
 
 /**
- * @brief Allocate and initialize a new map from serialized data.
+ * @brief Allocate and initialize a map from the ID of an existing BPF map.
  *
- * @note The new bf_map object will represent a BPF map from bpfilter's point
- * of view, but it's not a BPF map.
+ * The type of the map is found from its name, the other properties are the
+ * ones reported by the kernel.
  *
- * @param map Map object to allocate and initialize from the serialized data.
- *        The caller will own the object. On failure, `*map` is unchanged.
- *        Can't be NULL.
- * @param dir_fd File descriptor of the directory containing the map's pin.
- *        Must be a valid file descriptor.
- * @param node Node containing the serialized map. Can't be NULL.
- * @return 0 on success, or a negative errno value on failure.
+ * @param map `bf_map` object to allocate and initialize. On failure, `*map`
+ *        is unchanged. Can't be NULL.
+ * @param id ID of the BPF map.
+ * @return 0 on success, or a negative errno value on failure. `-EINVAL` if
+ *         libbpfilter doesn't create maps with the name of this map.
  */
-int bf_map_new_from_pack(struct bf_map **map, int dir_fd, bf_rpack_node_t node);
+int bf_map_new_from_id(struct bf_map **map, uint32_t id);
+
+/**
+ * @brief Check if a map has the geometry of the map created for a set group.
+ *
+ * @param map Map to check. Can't be NULL.
+ * @param set First set of the group. Can't be NULL.
+ * @param n_elems Capacity of the group's map.
+ * @param value_size Value size of the group's map.
+ * @return True if `bf_map_new_from_set()` would create a map with the same
+ *         type, key size, value size, and capacity, false otherwise.
+ */
+bool bf_map_fits_set(const struct bf_map *map, const struct bf_set *set,
+                     size_t n_elems, size_t value_size);
 
 /**
  * @brief Create a new map object referring to the same BPF map as `src`.
@@ -131,15 +148,6 @@ int bf_map_dup(struct bf_map **map, const struct bf_map *src);
 void bf_map_free(struct bf_map **map);
 
 /**
- * @brief Serialize a map.
- *
- * @param map Map to serialize. Can't be NULL.
- * @param pack `bf_wpack_t` object to serialize the map into. Can't be NULL.
- * @return 0 on success, or a negative error value on failure.
- */
-int bf_map_pack(const struct bf_map *map, bf_wpack_t *pack);
-
-/**
  * Dump a BPF map object.
  *
  * @param map BPF map object to dump. Can't be NULL.
@@ -147,25 +155,6 @@ int bf_map_pack(const struct bf_map *map, bf_wpack_t *pack);
  *               `EMPTY_PREFIX`. Can't be NULL.
  */
 void bf_map_dump(const struct bf_map *map, prefix_t *prefix);
-
-/**
- * @brief Pin the map to the system.
- *
- * @param map Map to pin. Can't be NULL.
- * @param dir_fd File descriptor of the directory to pin the map into. Must be
- *        a valid file descriptor.
- * @return 0 on success, or a negative errno value on error.
- */
-int bf_map_pin(const struct bf_map *map, int dir_fd);
-
-/**
- * @brief Unpin the map from the system.
- *
- * @param map Map to unpin. Can't be NULL.
- * @param dir_fd File descriptor of the directory to unpin the map from. Must be
- *        a valid file descriptor.
- */
-void bf_map_unpin(const struct bf_map *map, int dir_fd);
 
 /**
  * @brief Insert or update an element to the map.

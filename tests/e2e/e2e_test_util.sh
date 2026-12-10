@@ -128,12 +128,38 @@ trap 'cleanup 1; exit 1' INT TERM
 #
 ################################################################################
 
+# Print the ID of the BPF program of chain NAME, read from the chain's pinned
+# link, or from its pinned program if the chain is not attached.
+#
+# Usage: chain_prog_id NAME
+chain_prog_id() {
+    local dir=${WORKDIR}/bpf/bpfilter/$1
+
+    if ${FROM_NS} test -e ${dir}/bf_link; then
+        ${FROM_NS} bpftool -j link show pinned ${dir}/bf_link | jq '.prog_id'
+    else
+        ${FROM_NS} bpftool -j prog show pinned ${dir}/bf_prog | jq '.id'
+    fi
+}
+
+# Print the IDs of the maps of chain NAME whose name starts with PREFIX, one
+# per line. bpfilter pins no map: the maps are found from the chain's program.
+#
+# Usage: chain_map_ids NAME PREFIX
+chain_map_ids() {
+    local ids
+
+    ids=$(${FROM_NS} bpftool -j prog show id $(chain_prog_id $1) | jq -c '.map_ids')
+    ${FROM_NS} bpftool -j map show | jq --argjson ids "${ids}" --arg prefix "$2" \
+        '.[] | select(.id as $id | $ids | index($id)) | select(.name | startswith($prefix)) | .id'
+}
+
 # Print the packet counter of rule INDEX in chain NAME, read from the chain's
-# pinned counters map.
+# counters map.
 #
 # Usage: get_counter NAME INDEX
 get_counter() {
-    ${FROM_NS} bpftool map dump pinned ${WORKDIR}/bpf/bpfilter/$1/bf_cmap | jq ".[$2].values | map(.value.count) | add"
+    ${FROM_NS} bpftool map dump id $(chain_map_ids $1 bf_cmap) | jq ".[$2].values | map(.value.count) | add"
 }
 
 # Join the test cgroup, then send one UDP packet to address $2 from a new

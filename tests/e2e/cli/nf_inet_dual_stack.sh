@@ -9,7 +9,7 @@ make_sandbox
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 
 # Attach NF chain - this should create both inet4 and inet6 links
-${FROM_NS} ${BFCLI} chain set --from-str "chain nf_dual_0 BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT rule ip4.proto icmp counter DROP"
+${FROM_NS} ${BFCLI} chain set --from-str "chain nf_dual_0 BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT rule ip4.proto icmp counter DROP"
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
 
 # Verify that both inet4 and inet6 BPF links were created (bf_link + bf_link_extra)

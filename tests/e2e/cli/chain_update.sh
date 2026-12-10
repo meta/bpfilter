@@ -24,31 +24,57 @@ ${FROM_NS} ${BFCLI} chain update --name chain_load_xdp_3 --from-str "chain chain
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 ${FROM_NS} ${BFCLI} chain flush --name chain_load_xdp_3
 
-# A failed update leaves the attached chain unchanged
-${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_rollback BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT rule ip4.proto icmp DROP"
-# A bf_ctx_tmp directory makes persisting the context fail
-${FROM_NS} mkdir ${WORKDIR}/bpf/bpfilter/chain_update_rollback/bf_ctx_tmp
+# A failed update leaves the chain unchanged. The update of an attached chain
+# is a single link update, which fails once the interface is deleted.
+${FROM_NS} ip link add bf_upd_a type veth peer name bf_upd_b
+ifindex=$(${FROM_NS} ip -o link show bf_upd_a | awk '{print $1}' | cut -d: -f1)
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_rollback BF_HOOK_XDP{ifindex=${ifindex}} ACCEPT rule ip4.proto icmp DROP"
+${FROM_NS} ip link del bf_upd_a
 (! ${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_rollback BF_HOOK_XDP ACCEPT")
-(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
 chain_output=$(${FROM_NS} ${BFCLI} chain get --name chain_update_rollback)
 echo "$chain_output" | grep -q 'ip4.proto'
-${FROM_NS} rmdir ${WORKDIR}/bpf/bpfilter/chain_update_rollback/bf_ctx_tmp
-${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_rollback BF_HOOK_XDP ACCEPT"
-ping -c 1 -W 0.1 ${NS_IP_ADDR}
+test "$(${FROM_NS} ls ${WORKDIR}/bpf/bpfilter/chain_update_rollback)" = "bf_link"
 ${FROM_NS} ${BFCLI} chain flush --name chain_update_rollback
 
-# Same for a Netfilter chain, whose links are recreated on update
-${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_rollback_nf BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT rule ip4.proto icmp DROP"
-${FROM_NS} mkdir ${WORKDIR}/bpf/bpfilter/chain_update_rollback_nf/bf_ctx_tmp
+# Same for a chain that is not attached: a bf_prog_tmp directory makes the
+# replacement of the pinned program fail
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_rollback BF_HOOK_XDP ACCEPT rule ip4.proto icmp DROP"
+${FROM_NS} mkdir ${WORKDIR}/bpf/bpfilter/chain_update_rollback/bf_prog_tmp
+(! ${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_rollback BF_HOOK_XDP ACCEPT")
+chain_output=$(${FROM_NS} ${BFCLI} chain get --name chain_update_rollback)
+echo "$chain_output" | grep -q 'ip4.proto'
+${FROM_NS} rmdir ${WORKDIR}/bpf/bpfilter/chain_update_rollback/bf_prog_tmp
+${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_rollback BF_HOOK_XDP ACCEPT"
+chain_output=$(${FROM_NS} ${BFCLI} chain get --name chain_update_rollback)
+(! echo "$chain_output" | grep -q 'ip4.proto')
+${FROM_NS} ${BFCLI} chain flush --name chain_update_rollback
+
+# A Netfilter chain needs new links, pinned after the old ones are detached.
+# If the pin fails, bpfilter restores the old chain but nothing filters. The
+# next update repairs the chain.
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_rollback_nf BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT rule ip4.proto icmp DROP"
+${FROM_NS} mkdir ${WORKDIR}/bpf/bpfilter/chain_update_rollback_nf/bf_link_tmp
 (! ${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_rollback_nf BF_HOOK_NF_LOCAL_IN ACCEPT")
-(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+ping -c 1 -W 0.1 ${NS_IP_ADDR}
 chain_output=$(${FROM_NS} ${BFCLI} chain get --name chain_update_rollback_nf)
 echo "$chain_output" | grep -q 'ip4.proto'
-test "$(${FROM_NS} find ${WORKDIR}/bpf/bpfilter/chain_update_rollback_nf/ -name 'bf_link*' | wc -l)" = "2"
-${FROM_NS} rmdir ${WORKDIR}/bpf/bpfilter/chain_update_rollback_nf/bf_ctx_tmp
-${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_rollback_nf BF_HOOK_NF_LOCAL_IN ACCEPT"
-ping -c 1 -W 0.1 ${NS_IP_ADDR}
+test "$(${FROM_NS} find ${WORKDIR}/bpf/bpfilter/chain_update_rollback_nf/ -name 'bf_link*' -type f | wc -l)" = "2"
+${FROM_NS} rmdir ${WORKDIR}/bpf/bpfilter/chain_update_rollback_nf/bf_link_tmp
+${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_rollback_nf BF_HOOK_NF_LOCAL_IN ACCEPT rule ip4.proto icmp DROP"
+(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+${FROM_NS} ${BFCLI} chain get --name chain_update_rollback_nf | grep -q '{priority=101}'
 ${FROM_NS} ${BFCLI} chain flush --name chain_update_rollback_nf
+
+# A Netfilter chain is restored and updated without its extra link, which is
+# pinned after the first one
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_no_extra BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT rule ip4.proto icmp DROP"
+${FROM_NS} rm ${WORKDIR}/bpf/bpfilter/chain_update_no_extra/bf_link_extra
+(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+${FROM_NS} ${BFCLI} chain get --name chain_update_no_extra | grep -q 'ip4.proto'
+${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_no_extra BF_HOOK_NF_LOCAL_IN ACCEPT"
+ping -c 1 -W 0.1 ${NS_IP_ADDR}
+test "$(${FROM_NS} ls ${WORKDIR}/bpf/bpfilter/chain_update_no_extra | sort | xargs)" = "bf_link bf_link_extra"
+${FROM_NS} ${BFCLI} chain flush --name chain_update_no_extra
 
 # The chain's hook can't change, whether the chain is attached or not
 ${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_hook_xdp BF_HOOK_XDP ACCEPT"
@@ -57,22 +83,36 @@ chain_output=$(${FROM_NS} ${BFCLI} chain get --name chain_update_hook_xdp)
 echo "$chain_output" | grep -q 'chain chain_update_hook_xdp BF_HOOK_XDP ACCEPT'
 ${FROM_NS} ${BFCLI} chain flush --name chain_update_hook_xdp
 
-${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_hook_nf BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT"
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_hook_nf BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT"
 (! ${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_hook_nf BF_HOOK_NF_LOCAL_OUT ACCEPT")
 chain_output=$(${FROM_NS} ${BFCLI} chain get --name chain_update_hook_nf)
-echo "$chain_output" | grep -q 'chain chain_update_hook_nf BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT'
+echo "$chain_output" | grep -q 'chain chain_update_hook_nf BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT'
 ${FROM_NS} ${BFCLI} chain flush --name chain_update_hook_nf
+
+# A Netfilter chain keeps its priority, even if the next priority is used
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_prio BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT"
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_prio_next BF_HOOK_NF_LOCAL_IN{priority=102} ACCEPT"
+ping -c 1 -W 0.1 ${NS_IP_ADDR}
+${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_prio BF_HOOK_NF_LOCAL_IN ACCEPT rule ip4.proto icmp DROP"
+(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_prio BF_HOOK_NF_LOCAL_IN ACCEPT"
+ping -c 1 -W 0.1 ${NS_IP_ADDR}
+chain_output=$(${FROM_NS} ${BFCLI} chain get --name chain_update_prio)
+echo "$chain_output" | grep -q 'chain chain_update_prio BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT'
+test "$(${FROM_NS} bpftool -j link show | jq '[.[] | select(.type == "netfilter" and .prio == 101)] | length')" = "2"
+${FROM_NS} ${BFCLI} chain flush --name chain_update_prio
+${FROM_NS} ${BFCLI} chain flush --name chain_update_prio_next
 
 # Counters are reset after chain update
 ${FROM_NS} ${BFCLI} chain set --from-str "chain chain_load_xdp_4 BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
     rule ip4.proto icmp counter DROP
 "
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
-counter=$(${FROM_NS} bpftool map dump pinned ${WORKDIR}/bpf/bpfilter/chain_load_xdp_4/bf_cmap | jq '.[0].values | map(.value.count) | add')
+counter=$(get_counter chain_load_xdp_4 0)
 test "$counter" = "1"
 ${FROM_NS} ${BFCLI} chain update --from-str "chain chain_load_xdp_4 BF_HOOK_XDP ACCEPT
     rule ip4.proto icmp counter DROP
 "
-counter=$(${FROM_NS} bpftool map dump pinned ${WORKDIR}/bpf/bpfilter/chain_load_xdp_4/bf_cmap | jq '.[0].values | map(.value.count) | add')
+counter=$(get_counter chain_load_xdp_4 0)
 test "$counter" = "0"
 ${FROM_NS} ${BFCLI} chain flush --name chain_load_xdp_4

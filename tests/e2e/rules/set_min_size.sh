@@ -9,9 +9,7 @@ make_sandbox
 #
 # Usage: get_set_map_entries NAME
 get_set_map_entries() {
-    local pin
-    pin=$(${FROM_NS} find ${WORKDIR}/bpf/bpfilter/$1/ -name 'bf_set_*')
-    ${FROM_NS} bpftool -j map show pinned "${pin}" | jq '.max_entries'
+    ${FROM_NS} bpftool -j map show id $(chain_map_ids $1 bf_set_) | jq '.max_entries'
 }
 
 # The set map reserves room for min-size elements
@@ -68,7 +66,7 @@ ${FROM_NS} ${BFCLI} chain flush --name grow
 ${FROM_NS} ${BFCLI} chain set --from-str "chain lazy BF_HOOK_XDP ACCEPT
     set blocklist (ip4.saddr) min-size=16 in {}
     rule (ip4.saddr) in blocklist counter DROP"
-count=$(${FROM_NS} find ${WORKDIR}/bpf/bpfilter/lazy/ -name 'bf_set_*' | wc -l)
+count=$(chain_map_ids lazy bf_set_ | wc -l)
 test "${count}" -eq 0
 
 ${FROM_NS} ${BFCLI} chain update-set \
