@@ -43,10 +43,10 @@ Hook options
      - Required by
      - Supported by
      - Notes
-   * - ``ifindex=$IFINDEX``
+   * - ``iface=$IFACE`` or ``ifindex=$IFINDEX``
      - ``BF_HOOK_XDP``, ``BF_HOOK_TC_INGRESS``, ``BF_HOOK_TC_EGRESS``
      - N/A
-     - Interface index to attach the program to.
+     - Interface to attach the program to: ``iface=`` accepts an interface name (e.g. ``eth0``) or index, ``ifindex=`` an interface index. Only one of ``iface=`` or ``ifindex=`` is allowed. ``bfcli`` prints this option as ``iface=``.
    * - ``cgpath=$CGROUP_PATH``
      - ``BF_HOOK_CGROUP_SKB_*``, ``BF_HOOK_CGROUP_SOCK_ADDR_*``
      - N/A
@@ -59,6 +59,12 @@ Hook options
      - ``BF_HOOK_NF_*``
      - N/A
      - ``INT1`` and ``INT2`` are different non-zero integers. Priority values to use when attaching the chain. Two values are required to ensure atomic update of the chain.
+
+.. note::
+
+    ``bfcli chain get`` and ``bfcli ruleset get`` print the interface as ``iface=$IFACE``, including for chains attached with ``ifindex=`` or by a previous version of bpfilter, which printed ``ifindex=$IFINDEX``. The name is resolved in ``bfcli``'s network namespace. ``bfcli`` prints the index instead if the interface has no name there, or if its name contains characters a hook option value can't contain: anything but letters, digits, ``_``, ``-``, ``.`` and ``/``.
+
+    ``iface=`` resolves names first: ``iface=7`` refers to the interface named ``7`` if there is one, and to the interface with index 7 otherwise. Scripts that need the index of an interface can read it from ``/sys/class/net/$IFACE/ifindex``.
 
 Example
 -------

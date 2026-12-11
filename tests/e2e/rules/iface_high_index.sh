@@ -34,5 +34,12 @@ for hook in BF_HOOK_XDP BF_HOOK_TC_INGRESS; do
     (! ping -c 1 -W 0.5 ${IFACE_NS_IP_ADDR})
     test "$(get_counter c 0)" = "0"
     test "$(get_counter c 1)" = "1"
+
+    # Outside of the namespace, the index has no name: it's printed as is,
+    # and can be parsed back
+    header=$(nsenter --mount=${WORKDIR}/ns/mnt ${BFCLI} chain get --name c | head -n 1)
+    test "${header}" = "chain c ${hook}{iface=${IFACE_IDX}} ACCEPT"
+    ${BFCLI} ruleset set --dry-run --from-str "${header}"
+
     ${FROM_NS} ${BFCLI} ruleset flush
 done

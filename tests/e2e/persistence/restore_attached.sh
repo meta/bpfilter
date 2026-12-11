@@ -9,10 +9,10 @@ make_sandbox
 ${FROM_NS} ${BFCLI} chain set --from-str "chain test_chain BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT"
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 
-# Chain is discoverable from bpffs with correct ifindex
+# Chain is discoverable from bpffs with correct interface
 chain_output=$(${FROM_NS} ${BFCLI} chain get --name test_chain)
 echo "$chain_output"
-echo "$chain_output" | grep -q "ifindex=${NS_IFINDEX}"
+echo "$chain_output" | grep -q "iface=${VETH_NS}"
 
 # Attached chain with sets: set elements and filtering persist
 ${FROM_NS} ${BFCLI} chain set --from-str "chain test_chain BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
