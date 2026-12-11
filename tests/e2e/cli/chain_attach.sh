@@ -20,6 +20,14 @@ ${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_0 --option ifindex=${NS
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_1
 
+# XDP, attached by interface name
+ping -c 1 -W 0.1 ${NS_IP_ADDR}
+${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_xdp_iface BF_HOOK_XDP ACCEPT rule ip4.proto icmp counter DROP"
+${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_iface --option iface=${VETH_NS}
+(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+${FROM_NS} ${BFCLI} chain get --name chain_attach_xdp_iface | grep -q "BF_HOOK_XDP{iface=${VETH_NS}}"
+${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_iface
+
 # TC
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_tc_0 BF_HOOK_TC_EGRESS ACCEPT rule ip4.proto icmp log internet,link,transport counter DROP"

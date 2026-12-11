@@ -21,6 +21,7 @@
 #include "bpfilter/dump.h"
 #include "bpfilter/flavor.h"
 #include "bpfilter/helper.h"
+#include "bpfilter/if.h"
 #include "bpfilter/logger.h"
 #include "bpfilter/pack.h"
 
@@ -203,6 +204,9 @@ static int _bf_hookopts_ifindex_parse(struct bf_hookopts *hookopts,
     assert(hookopts);
     assert(raw_opt);
 
+    if (hookopts->used_opts & BF_FLAG(BF_HOOKOPTS_IFACE))
+        return bf_err_r(-EINVAL, "ifindex= can't be used with iface=");
+
     if (hookopts->used_opts & BF_FLAG(BF_HOOKOPTS_IFINDEX))
         return bf_err_r(-EEXIST, "ifindex= is defined multiple times");
 
@@ -229,6 +233,49 @@ static void _bf_hookopts_ifindex_dump(const struct bf_hookopts *hookopts,
     assert(prefix);
 
     DUMP(prefix, "ifindex: %d", hookopts->ifindex);
+}
+
+static int _bf_hookopts_iface_parse(struct bf_hookopts *hookopts,
+                                    const char *raw_opt)
+{
+    uint32_t ifindex;
+    int r;
+
+    assert(hookopts);
+    assert(raw_opt);
+
+    if (hookopts->used_opts & BF_FLAG(BF_HOOKOPTS_IFINDEX))
+        return bf_err_r(-EINVAL, "iface= can't be used with ifindex=");
+
+    if (hookopts->used_opts & BF_FLAG(BF_HOOKOPTS_IFACE))
+        return bf_err_r(-EEXIST, "iface= is defined multiple times");
+
+    r = bf_if_index_from_str(raw_opt, &ifindex);
+    if (r)
+        return bf_err_r(r, "failed to parse hook option iface=%s", raw_opt);
+
+    if (ifindex > INT_MAX)
+        return bf_err_r(-E2BIG, "interface index is too big: %u", ifindex);
+
+    hookopts->ifindex = (int)ifindex;
+    hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_IFACE);
+
+    return 0;
+}
+
+static void _bf_hookopts_iface_dump(const struct bf_hookopts *hookopts,
+                                    prefix_t *prefix)
+{
+    const char *name;
+
+    assert(hookopts);
+    assert(prefix);
+
+    name = bf_if_name_from_index(hookopts->ifindex);
+    if (name)
+        DUMP(prefix, "iface: %s (%d)", name, hookopts->ifindex);
+    else
+        DUMP(prefix, "iface: %d", hookopts->ifindex);
 }
 
 static int _bf_hookopts_cgpath_parse(struct bf_hookopts *hookopts,
@@ -370,8 +417,8 @@ static struct bf_hookopts_ops
         {
             .name = "ifindex",
             .type = BF_HOOKOPTS_IFINDEX,
-            .required_by = BF_FLAGS(BF_FLAVOR_XDP, BF_FLAVOR_TC),
-            .supported_by = 0,
+            .required_by = 0,
+            .supported_by = BF_FLAGS(BF_FLAVOR_XDP, BF_FLAVOR_TC),
             .parse = _bf_hookopts_ifindex_parse,
             .dump = _bf_hookopts_ifindex_dump,
         },
@@ -404,6 +451,15 @@ static struct bf_hookopts_ops
             .supported_by = 0,
             .parse = _bf_hookopts_priorities_parse,
             .dump = _bf_hookopts_priorities_dump,
+        },
+    [BF_HOOKOPTS_IFACE] =
+        {
+            .name = "iface",
+            .type = BF_HOOKOPTS_IFACE,
+            .required_by = BF_FLAGS(BF_FLAVOR_XDP, BF_FLAVOR_TC),
+            .supported_by = 0,
+            .parse = _bf_hookopts_iface_parse,
+            .dump = _bf_hookopts_iface_dump,
         },
 };
 
@@ -536,7 +592,7 @@ int bf_hookopts_pack(const struct bf_hookopts *hookopts, bf_wpack_t *pack)
     assert(hookopts);
     assert(pack);
 
-    if (bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFINDEX))
+    if (bf_hookopts_has_ifindex(hookopts))
         bf_wpack_kv_int(pack, "ifindex", hookopts->ifindex);
     else
         bf_wpack_kv_nil(pack, "ifindex");
@@ -646,8 +702,12 @@ int bf_hookopts_validate(const struct bf_hookopts *hookopts, enum bf_hook hook)
         bool is_used = bf_hookopts_is_used(hookopts, type);
         bool is_required = _bf_hookopts_is_required(type, flavor);
         bool is_supported = _bf_hookopts_is_supported(type, flavor);
+        // ifindex= also defines the interface iface= is required for
+        bool is_defined = type == BF_HOOKOPTS_IFACE ?
+                              bf_hookopts_has_ifindex(hookopts) :
+                              is_used;
 
-        if (is_required && !is_used) {
+        if (is_required && !is_defined) {
             return bf_err_r(-EINVAL,
                             "hook option '%s' is required for '%s' chains",
                             ops->name, bf_hook_to_str(hook));

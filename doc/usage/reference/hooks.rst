@@ -43,10 +43,10 @@ Hook options
      - Required by
      - Supported by
      - Notes
-   * - ``ifindex=$IFINDEX``
+   * - ``iface=$IFACE`` or ``ifindex=$IFINDEX``
      - ``BF_HOOK_XDP``, ``BF_HOOK_TC_INGRESS``, ``BF_HOOK_TC_EGRESS``
      - N/A
-     - Interface index to attach the program to.
+     - Interface to attach the program to: ``iface=`` accepts an interface name (e.g. ``eth0``) or index, ``ifindex=`` an interface index. Only one of ``iface=`` or ``ifindex=`` is allowed. ``bfcli`` prints this option as ``iface=``.
    * - ``cgpath=$CGROUP_PATH``
      - ``BF_HOOK_CGROUP_SKB_*``, ``BF_HOOK_CGROUP_SOCK_ADDR_*``
      - N/A

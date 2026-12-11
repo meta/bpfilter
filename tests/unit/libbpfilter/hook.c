@@ -228,6 +228,83 @@ static void hookopts_parse_ifindex(void **state)
     assert_int_equal(hookopts->ifindex, 42);
 }
 
+static void hookopts_parse_iface(void **state)
+{
+    (void)state;
+
+    // Interface name, the loopback is always index 1
+    {
+        _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+        char opt1[] = "iface=lo";
+        char opt2[] = "iface=lo";
+
+        assert_ok(bf_hookopts_new(&hookopts));
+        assert_ok(bf_hookopts_parse_opt(hookopts, opt1));
+        assert_int_equal(hookopts->ifindex, 1);
+        assert_true(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFACE));
+        assert_false(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFINDEX));
+        assert_true(bf_hookopts_has_ifindex(hookopts));
+
+        // Can't overwrite an option
+        assert_err(bf_hookopts_parse_opt(hookopts, opt2));
+    }
+
+    // Interface index
+    {
+        _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+        char opt[] = "iface=42";
+
+        assert_ok(bf_hookopts_new(&hookopts));
+        assert_ok(bf_hookopts_parse_opt(hookopts, opt));
+        assert_int_equal(hookopts->ifindex, 42);
+    }
+
+    // Unknown interface, invalid or too big index
+    {
+        _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+        char opt1[] = "iface=bf_no_such_if";
+        char opt2[] = "iface=0";
+        char opt3[] = "iface=2147483648";
+
+        assert_ok(bf_hookopts_new(&hookopts));
+        assert_err(bf_hookopts_parse_opt(hookopts, opt1));
+        assert_err(bf_hookopts_parse_opt(hookopts, opt2));
+        assert_err(bf_hookopts_parse_opt(hookopts, opt3));
+        assert_false(bf_hookopts_has_ifindex(hookopts));
+    }
+}
+
+static void hookopts_parse_iface_and_ifindex(void **state)
+{
+    (void)state;
+
+    // ifindex= can't be used after iface=
+    {
+        _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+        char opt1[] = "iface=lo";
+        char opt2[] = "ifindex=42";
+
+        assert_ok(bf_hookopts_new(&hookopts));
+        assert_ok(bf_hookopts_parse_opt(hookopts, opt1));
+        assert_err(bf_hookopts_parse_opt(hookopts, opt2));
+        assert_int_equal(hookopts->ifindex, 1);
+        assert_false(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFINDEX));
+    }
+
+    // iface= can't be used after ifindex=
+    {
+        _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+        char opt1[] = "ifindex=42";
+        char opt2[] = "iface=lo";
+
+        assert_ok(bf_hookopts_new(&hookopts));
+        assert_ok(bf_hookopts_parse_opt(hookopts, opt1));
+        assert_err(bf_hookopts_parse_opt(hookopts, opt2));
+        assert_int_equal(hookopts->ifindex, 42);
+        assert_false(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFACE));
+    }
+}
+
 static void hookopts_parse_cgpath(void **state)
 {
     _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
@@ -413,6 +490,28 @@ static void hookopts_validate_tc(void **state)
     }
 }
 
+static void hookopts_validate_iface(void **state)
+{
+    _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+    char opt[] = "iface=lo";
+
+    (void)state;
+
+    assert_ok(bf_hookopts_new(&hookopts));
+    assert_ok(bf_hookopts_parse_opt(hookopts, opt));
+
+    // iface= fulfills the XDP and TC requirement
+    assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_XDP));
+    assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_TC_INGRESS));
+    assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_TC_EGRESS));
+
+    // Other hooks don't support it
+    assert_err(bf_hookopts_validate(hookopts, BF_HOOK_NF_LOCAL_IN));
+    assert_err(bf_hookopts_validate(hookopts, BF_HOOK_CGROUP_SKB_INGRESS));
+    assert_err(
+        bf_hookopts_validate(hookopts, BF_HOOK_CGROUP_SOCK_ADDR_CONNECT4));
+}
+
 static void hookopts_validate_cgroup_skb(void **state)
 {
     (void)state;
@@ -566,6 +665,38 @@ static void hookopts_pack_and_unpack(void **state)
     assert_int_equal(destination->used_opts, source->used_opts);
 }
 
+static void hookopts_pack_and_unpack_iface(void **state)
+{
+    _free_bf_hookopts_ struct bf_hookopts *source = NULL;
+    _free_bf_hookopts_ struct bf_hookopts *destination = NULL;
+    _free_bf_wpack_ bf_wpack_t *wpack = NULL;
+    _free_bf_rpack_ bf_rpack_t *rpack = NULL;
+    bf_rpack_node_t node;
+    const void *data;
+    size_t data_len;
+    char opt[] = "iface=lo";
+
+    (void)state;
+
+    assert_ok(bf_hookopts_new(&source));
+    assert_ok(bf_hookopts_parse_opt(source, opt));
+
+    assert_ok(bf_wpack_new(&wpack));
+    bf_wpack_open_object(wpack, "hookopts");
+    assert_ok(bf_hookopts_pack(source, wpack));
+    bf_wpack_close_object(wpack);
+    assert_ok(bf_wpack_get_data(wpack, &data, &data_len));
+
+    assert_ok(bf_rpack_new(&rpack, data, data_len));
+    assert_ok(bf_rpack_kv_obj(bf_rpack_root(rpack), "hookopts", &node));
+    assert_ok(bf_hookopts_new_from_pack(&destination, node));
+
+    // The interface index is packed as for ifindex=
+    assert_int_equal(destination->ifindex, 1);
+    assert_true(bf_hookopts_has_ifindex(destination));
+    assert_ok(bf_hookopts_validate(destination, BF_HOOK_XDP));
+}
+
 static void hookopts_pack_empty(void **state)
 {
     _free_bf_hookopts_ struct bf_hookopts *source = NULL;
@@ -613,6 +744,33 @@ static void hookopts_dump(void **state)
 
     // Just verify dump doesn't crash
     bf_hookopts_dump(hookopts, &prefix);
+}
+
+static void hookopts_dump_iface(void **state)
+{
+    (void)state;
+
+    // Interface name found
+    {
+        _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+        char opt[] = "iface=lo";
+        prefix_t prefix = {};
+
+        assert_ok(bf_hookopts_new(&hookopts));
+        assert_ok(bf_hookopts_parse_opt(hookopts, opt));
+        bf_hookopts_dump(hookopts, &prefix);
+    }
+
+    // No interface with this index
+    {
+        _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+        char opt[] = "iface=2147483647";
+        prefix_t prefix = {};
+
+        assert_ok(bf_hookopts_new(&hookopts));
+        assert_ok(bf_hookopts_parse_opt(hookopts, opt));
+        bf_hookopts_dump(hookopts, &prefix);
+    }
 }
 
 static void hookopts_dump_all_options(void **state)
@@ -743,6 +901,8 @@ int main(void)
         cmocka_unit_test(nf_hook_to_str),
         cmocka_unit_test(hookopts_new_and_free),
         cmocka_unit_test(hookopts_parse_ifindex),
+        cmocka_unit_test(hookopts_parse_iface),
+        cmocka_unit_test(hookopts_parse_iface_and_ifindex),
         cmocka_unit_test(hookopts_parse_cgpath),
         cmocka_unit_test(hookopts_parse_family),
         cmocka_unit_test(hookopts_parse_priorities),
@@ -750,12 +910,15 @@ int main(void)
         cmocka_unit_test(hookopts_parse_invalid_format),
         cmocka_unit_test(hookopts_validate_xdp),
         cmocka_unit_test(hookopts_validate_tc),
+        cmocka_unit_test(hookopts_validate_iface),
         cmocka_unit_test(hookopts_validate_cgroup_skb),
         cmocka_unit_test(hookopts_validate_cgroup_sock_addr),
         cmocka_unit_test(hookopts_validate_nf),
         cmocka_unit_test(hookopts_pack_and_unpack),
+        cmocka_unit_test(hookopts_pack_and_unpack_iface),
         cmocka_unit_test(hookopts_pack_empty),
         cmocka_unit_test(hookopts_dump),
+        cmocka_unit_test(hookopts_dump_iface),
         cmocka_unit_test(hookopts_dump_all_options),
         cmocka_unit_test(hookopts_dump_empty),
         cmocka_unit_test(hookopts_dump_cgpath),
