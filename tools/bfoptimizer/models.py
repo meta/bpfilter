@@ -195,12 +195,16 @@ class History:
         first = successes[0]
         last = successes[-1]
 
-        base_by_name = {row.name: row.base_time_ns for row in first.benchmark_results}
-        ref_by_name = {row.name: row.ref_time_ns for row in last.benchmark_results}
+        baseline_by_name = {
+            row.name: row.baseline_time_ns for row in first.benchmark_results
+        }
+        contender_by_name = {
+            row.name: row.contender_time_ns for row in last.benchmark_results
+        }
         deltas = [
-            (ref_by_name[name] - base_ns) / base_ns * 100
-            for name, base_ns in base_by_name.items()
-            if name in ref_by_name and base_ns > 0
+            (contender_by_name[name] - baseline_ns) / baseline_ns * 100
+            for name, baseline_ns in baseline_by_name.items()
+            if name in contender_by_name and baseline_ns > 0
         ]
 
         return sum(deltas) / len(deltas) if deltas else 0.0

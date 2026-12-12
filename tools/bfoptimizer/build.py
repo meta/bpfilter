@@ -86,8 +86,8 @@ class _LoggingRenderer(Renderer):
 
 def benchmark(
     config: Config,
-    base_sha: str,
-    ref_sha: str,
+    baseline_sha: str,
+    contender_sha: str,
     log_fn: Callable[[str], None] | None = None,
 ) -> list[Report.CompareRow]:
     kwargs = dict(
@@ -98,10 +98,10 @@ def benchmark(
         no_preempt=config.benchmark_no_preempt,
         cpu_pin=config.benchmark_cpu_pin,
         slice=config.benchmark_slice,
-        # Re-benchmark both commits instead of reusing the base's cached
-        # result: measuring base and ref back-to-back keeps the comparison
-        # immune to machine drift between attempts, at the cost of running
-        # the benchmarks twice.
+        # Re-benchmark both commits instead of reusing the baseline's cached
+        # result: measuring baseline and contender back-to-back keeps the
+        # comparison immune to machine drift between attempts, at the cost of
+        # running the benchmarks twice.
         retry=["all"],
     )
 
@@ -111,7 +111,7 @@ def benchmark(
     if log_fn is not None:
         kwargs["renderer"] = _LoggingRenderer(log_fn)
 
-    results = compare(base_sha, ref_sha, **kwargs)
+    results = compare(baseline_sha, contender_sha, **kwargs)
 
     exclude = set(config.benchmark_exclude_flags)
     return [r for r in results if not any(getattr(r, f, False) for f in exclude)]
