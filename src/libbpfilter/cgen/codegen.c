@@ -1082,9 +1082,8 @@ static int _bf_codegen_load_limit_map(struct bf_codegen *program)
     if (bf_list_is_empty(&program->runtime.chain->limits))
         return 0;
 
-    r = bf_map_new(&program->handle->rmap, BF_LIMIT_MAP_NAME,
-                   BF_MAP_TYPE_LIMIT, sizeof(uint32_t),
-                   sizeof(struct bf_ratelimit_data),
+    r = bf_map_new(&program->handle->rmap, BF_LIMIT_MAP_NAME, BF_MAP_TYPE_LIMIT,
+                   sizeof(uint32_t), sizeof(struct bf_ratelimit_data),
                    bf_list_size(&program->runtime.chain->limits));
     if (r)
         return bf_err_r(r, "failed to create the rate limit bf_map object");
