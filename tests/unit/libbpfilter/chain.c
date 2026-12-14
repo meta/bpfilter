@@ -82,7 +82,7 @@ static void new_failure_preserves_inputs(void **state)
     bf_list_clean(&rules);
     ++stored->elem_size;
     assert_int_equal(bf_chain_new(&chain, "test", BF_HOOK_XDP,
-                                  BF_VERDICT_ACCEPT, &sets, NULL),
+                                  BF_VERDICT_ACCEPT, &sets, NULL, NULL),
                      -EINVAL);
     assert_null(chain);
     assert_int_equal(bf_hashset_size(&sets), 1);
@@ -96,7 +96,7 @@ static void new_failure_preserves_inputs(void **state)
     assert_ok(bf_list_push(&rule->matchers, (void **)&matcher));
     assert_ok(bf_list_push(&rules, (void **)&rule));
     assert_int_equal(bf_chain_new(&chain, "test", BF_HOOK_XDP,
-                                  BF_VERDICT_ACCEPT, NULL, &rules),
+                                  BF_VERDICT_ACCEPT, NULL, &rules, NULL),
                      -EINVAL);
     assert_null(chain);
     assert_int_equal(bf_list_size(&rules), 1);
@@ -514,7 +514,7 @@ static void validate_rules_uses_current_content(void **state)
     (void)state;
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
-                           NULL));
+                           NULL, NULL));
     assert_ok(bf_set_new(&set, "set", key, ARRAY_SIZE(key)));
     set_ref = set;
     assert_ok(bf_chain_add_set(chain, set));
