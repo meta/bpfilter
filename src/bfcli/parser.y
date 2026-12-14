@@ -543,7 +543,7 @@ matcher         : matcher_type negate matcher_op RAW_PAYLOAD
                     if (r)
                         bf_parse_err("failed to create new limit\n");
 
-                    if (bf_list_add_tail(&ruleset->limits, limit) < 0)
+                    if (bf_list_push(&ruleset->limits, (void**)&limit) < 0)
                         bf_parse_err("failed to insert limit into bf_list\n");
 
                     r = bf_matcher_new(&matcher, BF_MATCHER_META_LIMIT, $3, &limit_id, sizeof(limit_id), $2);
