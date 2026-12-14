@@ -150,6 +150,77 @@ echo "$chain_output" | grep -q '10.0.0.2'
 echo "$chain_output" | grep -q '10.0.0.3'
 (! echo "$chain_output" | grep -q '10.0.0.4')
 
+# Several sets can be updated by a single update-set command: each
+# --set-name starts a new delta, and the --add/--remove options that follow
+# it belong to that set until the next --set-name.
+${FROM_NS} ${BFCLI} chain set --from-str "chain test_xdp BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
+    set blocked_ips0 (ip4.saddr) in {
+        10.0.0.1
+    }
+    set blocked_ips1 (ip4.saddr) in {
+        10.0.0.2
+    }
+    rule
+        ip4.proto icmp
+        (ip4.saddr) in blocked_ips0
+        counter
+        DROP
+    rule
+        ip4.proto icmp
+        (ip4.saddr) in blocked_ips1
+        counter
+        DROP
+"
+
+${FROM_NS} ${BFCLI} chain update-set \
+    --name test_xdp \
+    --set-name blocked_ips0 --add 10.0.0.3 \
+    --set-name blocked_ips1 --add 10.0.0.4 --remove 10.0.0.2
+
+chain_output=$(${FROM_NS} ${BFCLI} chain get --name test_xdp)
+echo "$chain_output"
+echo "$chain_output" | grep -q '10.0.0.1'
+echo "$chain_output" | grep -q '10.0.0.3'
+(! echo "$chain_output" | grep -q '10.0.0.2')
+echo "$chain_output" | grep -q '10.0.0.4'
+
+# One delta with both --add and --remove works alongside other sets.
+${FROM_NS} ${BFCLI} chain update-set \
+    --name test_xdp \
+    --set-name blocked_ips0 --remove 10.0.0.1 \
+    --set-name blocked_ips1 --add 10.0.0.5 --remove 10.0.0.4
+
+chain_output=$(${FROM_NS} ${BFCLI} chain get --name test_xdp)
+echo "$chain_output"
+(! echo "$chain_output" | grep -q '10.0.0.1')
+echo "$chain_output" | grep -q '10.0.0.3'
+echo "$chain_output" | grep -q '10.0.0.5'
+(! echo "$chain_output" | grep -q '10.0.0.4')
+
+# A multi-set update is applied together or not at all: one failing delta
+# (a set that does not exist) leaves every set of the command untouched.
+(! ${FROM_NS} ${BFCLI} chain update-set \
+    --name test_xdp \
+    --set-name blocked_ips0 --add 10.0.0.9 \
+    --set-name nonexistent_set --add 10.0.0.9 2>&1)
+
+chain_output=$(${FROM_NS} ${BFCLI} chain get --name test_xdp)
+echo "$chain_output"
+(! echo "$chain_output" | grep -q '10.0.0.9')
+echo "$chain_output" | grep -q '10.0.0.3'
+echo "$chain_output" | grep -q '10.0.0.5'
+
+# A multi-set update where one delta has nothing to add or remove fails
+# before anything is applied.
+(! ${FROM_NS} ${BFCLI} chain update-set \
+    --name test_xdp \
+    --set-name blocked_ips0 --add 10.0.0.8 \
+    --set-name blocked_ips1 2>&1)
+
+chain_output=$(${FROM_NS} ${BFCLI} chain get --name test_xdp)
+echo "$chain_output"
+(! echo "$chain_output" | grep -q '10.0.0.8')
+
 # Trying to update non-existent set should fail
 ${FROM_NS} ${BFCLI} chain set --from-str "chain test_xdp BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
     set blocked_ips (ip4.saddr) in {

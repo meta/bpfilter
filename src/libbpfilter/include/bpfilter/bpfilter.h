@@ -237,6 +237,31 @@ int bf_chain_update_set(const char *name, const struct bf_set *to_add,
                         const struct bf_set *to_remove);
 
 /**
+ * @brief Update several named sets in an existing chain using delta operations.
+ *
+ * Every delta is applied to a copy of the chain and published in one
+ * operation: if any delta fails, none of the sets is updated, so all the
+ * sets change together or not at all.
+ *
+ * @param name Name of the chain containing the sets. Can't be NULL.
+ * @param to_add Array of @p count sets containing elements to add. Each
+ *        entry must be non-NULL only paired with a `to_remove` entry with
+ *        the same set name, and its name and key format must match the
+ *        existing set in the chain. Can't be NULL.
+ * @param to_remove Array of @p count sets containing elements to remove,
+ *        index-aligned with @p to_add. Each entry's set name and key format
+ *        must match the existing set in the chain. Can't be NULL.
+ * @param count Number of deltas in @p to_add and @p to_remove. Must be
+ *        greater than 0.
+ * @return 0 on success, or a negative errno value on failure, including:
+ * - `-ENOENT`: no chain found for this name or set not found in chain.
+ * - `-EINVAL`: set key format doesn't match existing set, an entry is NULL,
+ *   or a `to_add` entry's name doesn't match its `to_remove` entry.
+ */
+int bf_chain_update_sets(const char *name, const struct bf_set *const *to_add,
+                         const struct bf_set *const *to_remove, size_t count);
+
+/**
  * @brief Remove a chain.
  *
  * @param name Name of the chain to flush. Can't be NULL.

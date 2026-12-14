@@ -7,6 +7,8 @@
 
 #include <argp.h>
 #include <errno.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include <bpfilter/bpfilter.h>
 #include <bpfilter/ctx.h>
@@ -273,10 +275,13 @@ static const struct bfc_opts_cmd _bfc_opts_cmds[] = {
                                BFC_OPT_CHAIN_NAME, BFC_OPT_SET_NAME,
                                BFC_OPT_SET_ADD, BFC_OPT_SET_REMOVE),
         .required_opts = BF_FLAGS(BFC_OPT_CHAIN_NAME, BFC_OPT_SET_NAME),
-        .doc = "Update a set in a chain\vAtomically update the content of a "
-               "named set in a chain using delta operation. Use --add to "
-               "add elements and --remove to remove elements. At least one "
-               "of --add or --remove must be specified.",
+        .doc = "Update a set in a chain\vAtomically update the content of "
+               "one or more named sets in a chain using delta operations. "
+               "Each --set-name starts a new set, and the --add and "
+               "--remove options that follow it apply to that set. Use "
+               "--add to add elements and --remove to remove elements. "
+               "Every set needs at least one of --add or --remove, and "
+               "all the sets are updated together.",
         .cb = bfc_chain_update_set,
     },
     {
@@ -439,24 +444,48 @@ static void _bfc_opts_chain_hook_opts_cb(struct argp_state *state,
         argp_error(state, "failed to parse hook option '%s'", arg);
 };
 
+static struct bfc_set_delta *_bfc_current_set_delta(struct bfc_opts *opts)
+{
+    bf_list_node *tail = bf_list_get_tail(&opts->set_deltas);
+
+    return tail ? bf_list_node_get_data(tail) : NULL;
+};
+
 static void _bfc_opts_set_name_cb(struct argp_state *state, const char *arg,
                                   struct bfc_opts *opts)
 {
+    struct bfc_set_delta *delta;
+    int r;
+
     if (strlen(arg) == 0)
         argp_error(state, "--set-name can't be empty");
 
-    opts->set_name = arg;
+    delta = calloc(1, sizeof(*delta));
+    if (!delta)
+        argp_error(state, "failed to allocate set delta");
+    delta->set_name = arg;
+    delta->to_add = bf_list_default(NULL, NULL);
+    delta->to_remove = bf_list_default(NULL, NULL);
+
+    r = bf_list_add_tail(&opts->set_deltas, delta);
+    if (r) {
+        free(delta);
+        argp_error(state, "failed to add set delta to list");
+    }
 };
 
 static void _bfc_opts_set_add_cb(struct argp_state *state, const char *arg,
                                  struct bfc_opts *opts)
 {
+    struct bfc_set_delta *delta = _bfc_current_set_delta(opts);
     int r;
 
+    if (!delta)
+        argp_error(state, "--add requires a --set-name before it");
     if (strlen(arg) == 0)
         argp_error(state, "--add requires an element");
 
-    r = bf_list_add_tail(&opts->set_add, (void *)arg);
+    r = bf_list_add_tail(&delta->to_add, (void *)arg);
     if (r)
         argp_error(state, "failed to add element to list");
 };
@@ -464,12 +493,15 @@ static void _bfc_opts_set_add_cb(struct argp_state *state, const char *arg,
 static void _bfc_opts_set_remove_cb(struct argp_state *state, const char *arg,
                                     struct bfc_opts *opts)
 {
+    struct bfc_set_delta *delta = _bfc_current_set_delta(opts);
     int r;
 
+    if (!delta)
+        argp_error(state, "--remove requires a --set-name before it");
     if (strlen(arg) == 0)
         argp_error(state, "--remove requires an element");
 
-    r = bf_list_add_tail(&opts->set_remove, (void *)arg);
+    r = bf_list_add_tail(&delta->to_remove, (void *)arg);
     if (r)
         argp_error(state, "failed to add element to list");
 };
@@ -581,7 +613,9 @@ static struct bfc_opts_opt
         .key = 'S',
         .name = "set-name",
         .arg = "NAME",
-        .doc = "Name of the set to update",
+        .doc = "Name of the set to update. Can be specified multiple times: "
+               "each occurrence starts a new set, and the --add and "
+               "--remove options that follow it apply to that set.",
         .parser = _bfc_opts_set_name_cb,
     },
     {
@@ -589,7 +623,8 @@ static struct bfc_opts_opt
         .key = 'A',
         .name = "add",
         .arg = "ELEMENT",
-        .doc = "Element to add to the set. Can be specified multiple times.",
+        .doc = "Element to add to the set started by the last --set-name. "
+               "Can be specified multiple times.",
         .parser = _bfc_opts_set_add_cb,
     },
     {
@@ -597,8 +632,8 @@ static struct bfc_opts_opt
         .key = 'R',
         .name = "remove",
         .arg = "ELEMENT",
-        .doc =
-            "Element to remove from the set. Can be specified multiple times.",
+        .doc = "Element to remove from the set started by the last "
+               "--set-name. Can be specified multiple times.",
         .parser = _bfc_opts_set_remove_cb,
     },
     {
@@ -713,8 +748,14 @@ void bfc_opts_clean(struct bfc_opts *opts)
     assert(opts);
 
     bf_hookopts_clean(&opts->hookopts);
-    bf_list_clean(&opts->set_add);
-    bf_list_clean(&opts->set_remove);
+    bf_list_foreach (&opts->set_deltas, node) {
+        struct bfc_set_delta *delta = bf_list_node_get_data(node);
+
+        bf_list_clean(&delta->to_add);
+        bf_list_clean(&delta->to_remove);
+        free(delta);
+    }
+    bf_list_clean(&opts->set_deltas);
 }
 
 #define _BFC_NAME_LEN (PATH_MAX + 32)
