@@ -8,10 +8,12 @@
 #include <memory>
 #include <tuple>
 #include <vector>
+#include "bpfilter/core/list.h"
 
 extern "C" {
 #include <bpfilter/chain.h>
 #include <bpfilter/hook.h>
+#include <bpfilter/limit.h>
 #include <bpfilter/verdict.h>
 }
 
@@ -37,6 +39,7 @@ private:
     bf_verdict _policy;
     std::vector<Set> _sets;
     std::vector<Rule> _rules;
+    std::vector<bf_ratelimit> _limits;
 
 public:
     Chain(std::string name, bf_hook hook, bf_verdict policy,
@@ -61,6 +64,21 @@ public:
     void set_hook(bf_hook hook)
     {
         _hook = hook;
+    }
+
+    /**
+     * @brief Add a ratelimit to the chain.
+     *
+     * @param limit Amount of packets allowed per `duration`.
+     * @param duration Duration of the ratelimit window, in nanoseconds.
+     * @return Index of the ratelimit in the chain, to be used as the payload
+     *         of a `BF_MATCHER_META_LIMIT` matcher.
+     */
+    uint32_t addLimit(uint32_t limit, uint32_t duration = BF_TIME_S)
+    {
+        _limits.push_back({.limit = limit, .duration = duration});
+
+        return static_cast<uint32_t>(_limits.size() - 1);
     }
 
     Chain &operator<<(Rule &&rule)
@@ -113,6 +131,21 @@ public:
             }
 
             std::ignore = bfset.release();
+        }
+
+        for (const bf_ratelimit &limit: _limits) {
+            struct bf_ratelimit *bflimit = nullptr;
+
+            r = bf_ratelimit_new(&bflimit, limit.limit, limit.duration);
+            if (r != 0)
+                throw std::runtime_error("failed to create bf_ratelimit");
+
+            r = bf_list_push(&chain->limits, (void **)&bflimit);
+            if (r != 0) {
+                bf_ratelimit_free(&bflimit);
+                throw std::runtime_error(
+                    "failed to add bf_ratelimit to bf_chain");
+            }
         }
 
         for (const Rule &rule: _rules) {
