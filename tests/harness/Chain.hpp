@@ -8,7 +8,6 @@
 #include <memory>
 #include <tuple>
 #include <vector>
-#include "bpfilter/core/list.h"
 
 extern "C" {
 #include <bpfilter/chain.h>

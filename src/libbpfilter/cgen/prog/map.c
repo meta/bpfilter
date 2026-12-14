@@ -263,6 +263,8 @@ static bool _bf_map_name_is_valid(enum bf_map_type type, const char *name)
         return bf_streq(name, BF_LOG_MAP_NAME);
     case BF_MAP_TYPE_STATE:
         return bf_streq(name, BF_STATE_MAP_NAME);
+    case BF_MAP_TYPE_LIMIT:
+        return bf_streq(name, BF_LIMIT_MAP_NAME);
     case BF_MAP_TYPE_SET:
         if (!bf_strneq(name, BF_SET_MAP_PREFIX, prefix_len))
             return false;

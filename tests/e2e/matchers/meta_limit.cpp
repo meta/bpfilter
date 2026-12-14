@@ -13,8 +13,6 @@ extern "C" {
 #include <bpfilter/limit.h>
 }
 
-
-
 /**
  * Verify meta.limit eq matches the first `limit` packets of the window, then
  * stops matching.
@@ -23,15 +21,17 @@ static void meta_limit_eq(void **state)
 {
     auto *test = static_cast<MatcherTest *>(*state);
 
-    const auto kPkt = bft::Ethernet() / bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} / bft::TCP {.sport = 12345, .dport = 80};
+    const auto kPkt = bft::Ethernet() /
+                      bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} /
+                      bft::TCP {.sport = 12345, .dport = 80};
     bf::Chain chain("test_meta_limit", test->hook(), BF_VERDICT_ACCEPT);
     uint32_t id = chain.addLimit(3);
 
-    BFT_CHAIN_SET(chain << bf::Rule(BF_VERDICT_DROP,
-                                    {bf::Matcher(BF_MATCHER_META_LIMIT,
-                                                 BF_MATCHER_EQ,
-                                                 bft_u32_payload(id))},
-                                    bf_counter()));
+    BFT_CHAIN_SET(
+        chain << bf::Rule(BF_VERDICT_DROP,
+                          {bf::Matcher(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
+                                       bft_u32_payload(id))},
+                          bf_counter()));
 
     for (int i = 0; i < 3; ++i)
         bft_assert_prog_run("test_meta_limit", test->hook(), kPkt,
@@ -50,15 +50,17 @@ static void meta_limit_not_eq(void **state)
 {
     auto *test = static_cast<MatcherTest *>(*state);
 
-    const auto kPkt = bft::Ethernet() / bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} / bft::TCP {.sport = 12345, .dport = 80};
+    const auto kPkt = bft::Ethernet() /
+                      bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} /
+                      bft::TCP {.sport = 12345, .dport = 80};
     bf::Chain chain("test_meta_limit", test->hook(), BF_VERDICT_ACCEPT);
     uint32_t id = chain.addLimit(3);
 
-    BFT_CHAIN_SET(chain << bf::Rule(BF_VERDICT_DROP,
-                                    {bf::Matcher(BF_MATCHER_META_LIMIT,
-                                                 BF_MATCHER_EQ,
-                                                 bft_u32_payload(id), true)},
-                                    bf_counter()));
+    BFT_CHAIN_SET(
+        chain << bf::Rule(BF_VERDICT_DROP,
+                          {bf::Matcher(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
+                                       bft_u32_payload(id), true)},
+                          bf_counter()));
 
     for (int i = 0; i < 3; ++i)
         bft_assert_prog_run("test_meta_limit", test->hook(), kPkt,
@@ -78,7 +80,9 @@ static void meta_limit_multiple(void **state)
 {
     auto *test = static_cast<MatcherTest *>(*state);
 
-    const auto kPkt = bft::Ethernet() / bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} / bft::TCP {.sport = 12345, .dport = 80};
+    const auto kPkt = bft::Ethernet() /
+                      bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} /
+                      bft::TCP {.sport = 12345, .dport = 80};
     bf::Chain chain("test_meta_limit", test->hook(), BF_VERDICT_ACCEPT);
     uint32_t first = chain.addLimit(1);
     uint32_t second = chain.addLimit(3);
@@ -87,15 +91,15 @@ static void meta_limit_multiple(void **state)
     assert_int_equal(1, second);
 
     // Rule 0 accepts packets while under limit 1, rule 1 drops while under 3.
-    BFT_CHAIN_SET(chain
-                  << bf::Rule(BF_VERDICT_ACCEPT,
-                              {bf::Matcher(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
-                                           bft_u32_payload(first))},
-                              bf_counter())
-                  << bf::Rule(BF_VERDICT_DROP,
-                              {bf::Matcher(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
-                                           bft_u32_payload(second))},
-                              bf_counter()));
+    BFT_CHAIN_SET(
+        chain << bf::Rule(BF_VERDICT_ACCEPT,
+                          {bf::Matcher(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
+                                       bft_u32_payload(first))},
+                          bf_counter())
+              << bf::Rule(BF_VERDICT_DROP,
+                          {bf::Matcher(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
+                                       bft_u32_payload(second))},
+                          bf_counter()));
 
     // Packet 1: rule 0 matches (ACCEPT).
     bft_assert_prog_run("test_meta_limit", test->hook(), kPkt,

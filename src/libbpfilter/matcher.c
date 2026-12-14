@@ -485,6 +485,29 @@ static void _bf_print_pid(const void *payload)
     (void)fprintf(stdout, "%" PRIu32, *(uint32_t *)payload);
 }
 
+static int _bf_parse_limit(enum bf_matcher_type type, enum bf_matcher_op op,
+                           void *payload, const char *raw_payload)
+{
+    assert(payload);
+    assert(raw_payload);
+
+    (void)type;
+    (void)op;
+    (void)payload;
+    (void)raw_payload;
+
+    // Parsing is not done here, but in bf_ratelimit_new_from_raw
+
+    return 0;
+}
+
+static void _bf_print_limit(const void *payload)
+{
+    assert(payload);
+
+    (void)fprintf(stdout, "0x%" PRIx32, *(uint32_t *)payload);
+}
+
 static int _bf_parse_ipv4_addr(enum bf_matcher_type type, enum bf_matcher_op op,
                                void *payload, const char *raw_payload)
 {
@@ -1006,6 +1029,11 @@ static struct bf_matcher_meta _bf_matcher_metas[_BF_MATCHER_TYPE_MAX] = {
     [BF_MATCHER_META_LIMIT] =
         {
             .layer = BF_MATCHER_NO_LAYER,
+            .ops =
+                {
+                    BF_MATCHER_OPS(BF_MATCHER_EQ, sizeof(uint32_t),
+                                   _bf_parse_limit, _bf_print_limit),
+                },
         },
     [BF_MATCHER_IP4_SADDR] =
         {
