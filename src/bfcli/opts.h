@@ -73,11 +73,9 @@ struct bfc_opts
     const char *name;
     struct bf_hookopts hookopts;
 
-    const char *set_name;
-    // set_add and set_remove don't own their data.
-    // They store strings from argv.
-    bf_list set_add;
-    bf_list set_remove;
+    // One node per set to update, in command-line order. See
+    // struct bfc_set_delta.
+    bf_list set_deltas;
 
     bool dry_run;
     bool no_set_content;
@@ -99,13 +97,30 @@ struct bfc_opts_cmd
 };
 
 /**
+ * A delta for one named set, as `chain update-set` accepts it.
+ *
+ * `chain update-set` groups the options by `--set-name`: each `--set-name`
+ * starts a new delta, and the `--add`/`--remove` options that follow it
+ * belong to that delta until the next `--set-name`. Deltas are kept in
+ * command-line order in `bfc_opts::set_deltas`, one node per delta.
+ *
+ * The strings are not owned: they point into argv. The list owns its nodes
+ * only, and is initialised with no free callback.
+ */
+struct bfc_set_delta
+{
+    const char *set_name;
+    bf_list to_add;
+    bf_list to_remove;
+};
+
+/**
  * @brief Initialize a `bfc_opts` object to default values.
  */
 #define bfc_opts_default()                                                     \
     {.object = _BFC_OBJECT_MAX,                                                \
      .action = _BFC_ACTION_MAX,                                                \
-     .set_add = bf_list_default(NULL, NULL),                                   \
-     .set_remove = bf_list_default(NULL, NULL),                                \
+     .set_deltas = bf_list_default(NULL, NULL),                                \
      .bpffs_path = "/sys/fs/bpf"};
 
 void bfc_opts_clean(struct bfc_opts *opts);

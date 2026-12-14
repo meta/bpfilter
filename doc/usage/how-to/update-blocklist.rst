@@ -32,6 +32,24 @@ You can also add and remove addresses with a single command:
         --add 192.0.2.5 --remove 192.0.2.2
     info   : updated set 'blocklist' in chain 'block_sources'
 
+Update several sets at once
+---------------------------
+
+Pass ``--set-name`` again to update another set with the same command: each
+``--set-name`` starts a new set, and the ``--add`` and ``--remove`` options
+that follow it apply to that set until the next ``--set-name``. Every set
+needs at least one ``--add`` or ``--remove``.
+
+.. code-block:: shell
+
+    $ sudo bfcli chain update-set --name block_sources \
+        --set-name blocklist --add 192.0.2.6 \
+        --set-name allowlist --remove 198.51.100.7
+    info   : updated set 'blocklist' in chain 'block_sources'
+    info   : updated set 'allowlist' in chain 'block_sources'
+
+All the sets are updated together: if one delta fails, none of them changes.
+
 Check the content of the set
 ----------------------------
 

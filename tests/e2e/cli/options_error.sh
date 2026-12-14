@@ -22,3 +22,10 @@
 (! ${BFCLI} chain attach)
 
 (! ${BFCLI} chain flush)
+
+# update-set needs a --set-name before --add/--remove, and a --set-name needs
+# at least one of them.
+(! ${BFCLI} chain update-set --name dummy --add 10.0.0.1)
+(! ${BFCLI} chain update-set --name dummy --remove 10.0.0.1)
+(! ${BFCLI} chain update-set --name dummy --set-name blocked)
+(! ${BFCLI} chain update-set --name dummy --set-name "" --add 10.0.0.1)
