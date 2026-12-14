@@ -74,6 +74,11 @@ Meta
       - ``eq``
       - ``$PROBABILITY``
       - ``$PROBABILITY`` is a floating-point percentage value (i.e., within [0%, 100%], e.g., "50%" or "33.33%"). For ``BF_HOOK_CGROUP_SOCK_ADDR_*`` hooks, probability applies per socket operation: each ``connect()`` or ``sendmsg()`` call is independently accepted or dropped.
+    * - Limit
+      - ``meta.limit``
+      - ``eq``
+      - ``$LIMIT``
+      - ``$LIMIT`` is formatted as ``$COUNT/s``, where ``$COUNT`` is a decimal 32-bits unsigned integer (e.g., ``100/s``). The matcher matches the first ``$COUNT`` packets of each one-second window, and stops matching until the window resets. Negating the matcher (``not eq``) matches the packets exceeding the limit instead. Each ``meta.limit`` matcher has its own counter, shared by all the packets processed by the chain.
     * - Mark
       - ``meta.mark``
       - ``eq``
