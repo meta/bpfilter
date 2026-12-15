@@ -154,6 +154,8 @@ struct bf_hookopts
 enum bf_hookopts_type
 {
     BF_HOOKOPTS_IFINDEX,
+    /** Interface name (or index) alias for `BF_HOOKOPTS_IFINDEX`, e.g. `iface=eth0`. */
+    BF_HOOKOPTS_IFACE,
     BF_HOOKOPTS_CGPATH,
     BF_HOOKOPTS_FAMILY,
     BF_HOOKOPTS_PRIORITIES,

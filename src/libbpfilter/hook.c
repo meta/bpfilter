@@ -21,6 +21,7 @@
 #include "bpfilter/dump.h"
 #include "bpfilter/flavor.h"
 #include "bpfilter/helper.h"
+#include "bpfilter/if.h"
 #include "bpfilter/logger.h"
 #include "bpfilter/pack.h"
 
@@ -195,31 +196,72 @@ const char *bf_nf_hook_to_str(enum bf_nf_inet_hooks hook)
     }
 }
 
-static int _bf_hookopts_ifindex_parse(struct bf_hookopts *hookopts,
-                                      const char *raw_opt)
+/**
+ * Parse an interface identifier into `bf_hookopts.ifindex`.
+ *
+ * Both the `ifindex=` and `iface=` hook options share this parser: the value
+ * is resolved as an interface name first (e.g. `eth0`), and falls back to a
+ * numeric interface index (e.g. `2`), so users who only know the interface
+ * name can use `iface=` (or even pass a name to `ifindex=`).
+ *
+ * @param hookopts Hook options object to update. Can't be NULL.
+ * @param raw_opt Value of the hook option, either an interface name or an
+ *        interface index. Can't be NULL.
+ * @param opt_name Name of the hook option being parsed, used in error
+ *        messages. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+static int _bf_hookopts_iface_parse_common(struct bf_hookopts *hookopts,
+                                           const char *raw_opt,
+                                           const char *opt_name)
 {
-    unsigned long ifindex;
+    uint32_t ifindex;
+    int r;
 
     assert(hookopts);
     assert(raw_opt);
+    assert(opt_name);
 
     if (hookopts->used_opts & BF_FLAG(BF_HOOKOPTS_IFINDEX))
-        return bf_err_r(-EEXIST, "ifindex= is defined multiple times");
+        return bf_err_r(
+            -EEXIST,
+            "interface already set, %s= conflicts with ifindex=/iface=",
+            opt_name);
 
-    errno = 0;
-    ifindex = strtoul(raw_opt, NULL, 0);
-    if (errno != 0) {
-        return bf_err_r(-errno, "failed to parse bf_hookopts type ifindex=%s",
-                        raw_opt);
-    }
+    if (!*raw_opt)
+        return bf_err_r(-EINVAL, "%s= expects an interface name or index",
+                        opt_name);
+
+    r = bf_if_index_from_str(raw_opt, &ifindex);
+    if (r)
+        return bf_err_r(-EINVAL, "failed to resolve interface '%s' for %s=",
+                        raw_opt, opt_name);
 
     if (ifindex > INT_MAX)
-        return bf_err_r(-E2BIG, "ifindex is too big: %lu", ifindex);
+        return bf_err_r(-E2BIG, "interface index is too big: %u", ifindex);
 
     hookopts->ifindex = (int)ifindex;
     hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_IFINDEX);
 
     return 0;
+}
+
+static int _bf_hookopts_ifindex_parse(struct bf_hookopts *hookopts,
+                                      const char *raw_opt)
+{
+    assert(hookopts);
+    assert(raw_opt);
+
+    return _bf_hookopts_iface_parse_common(hookopts, raw_opt, "ifindex");
+}
+
+static int _bf_hookopts_iface_parse(struct bf_hookopts *hookopts,
+                                    const char *raw_opt)
+{
+    assert(hookopts);
+    assert(raw_opt);
+
+    return _bf_hookopts_iface_parse_common(hookopts, raw_opt, "iface");
 }
 
 static void _bf_hookopts_ifindex_dump(const struct bf_hookopts *hookopts,
@@ -373,6 +415,15 @@ static struct bf_hookopts_ops
             .required_by = BF_FLAGS(BF_FLAVOR_XDP, BF_FLAVOR_TC),
             .supported_by = 0,
             .parse = _bf_hookopts_ifindex_parse,
+            .dump = _bf_hookopts_ifindex_dump,
+        },
+    [BF_HOOKOPTS_IFACE] =
+        {
+            .name = "iface",
+            .type = BF_HOOKOPTS_IFACE,
+            .required_by = 0,
+            .supported_by = 0,
+            .parse = _bf_hookopts_iface_parse,
             .dump = _bf_hookopts_ifindex_dump,
         },
     [BF_HOOKOPTS_CGPATH] =

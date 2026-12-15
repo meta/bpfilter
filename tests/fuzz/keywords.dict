@@ -47,6 +47,8 @@
 "ifindex=1"
 "ifindex=lo"
 "ifindex=eth0"
+"iface=lo"
+"iface=eth0"
 "cgpath=/sys/fs/cgroup"
 "priorities=1-2"
 "priorities=100-200"
