@@ -11,7 +11,7 @@ ip link set lo mtu 70000 up
 
 port=32120
 bfcli --bpffs-path "$pin_dir" chain set --from-str \
-    "chain jumbo BF_HOOK_TC_INGRESS{ifindex=1} ACCEPT
+    "chain jumbo BF_HOOK_TC_INGRESS{iface=lo} ACCEPT
          rule udp.dport eq $port counter ACCEPT"
 
 timeout 10s python3 - "$port" <<'PY'

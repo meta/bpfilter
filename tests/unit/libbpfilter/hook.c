@@ -439,17 +439,17 @@ static void hookopts_validate_xdp(void **state)
 {
     (void)state;
 
-    // XDP requires ifindex
+    // XDP requires iface
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
         assert_ok(bf_hookopts_new(&hookopts));
         assert_err(bf_hookopts_validate(hookopts, BF_HOOK_XDP));
     }
 
-    // With ifindex, should be valid
+    // With iface, should be valid
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-        char opt[] = "ifindex=1";
+        char opt[] = "iface=1";
         assert_ok(bf_hookopts_new(&hookopts));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt));
         assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_XDP));
@@ -458,7 +458,7 @@ static void hookopts_validate_xdp(void **state)
     // XDP doesn't support cgpath
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-        char opt1[] = "ifindex=1";
+        char opt1[] = "iface=1";
         char opt2[] = "cgpath=/sys/fs/cgroup";
         assert_ok(bf_hookopts_new(&hookopts));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt1));
@@ -471,7 +471,7 @@ static void hookopts_validate_tc(void **state)
 {
     (void)state;
 
-    // TC requires ifindex
+    // TC requires iface
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
         assert_ok(bf_hookopts_new(&hookopts));
@@ -479,10 +479,10 @@ static void hookopts_validate_tc(void **state)
         assert_err(bf_hookopts_validate(hookopts, BF_HOOK_TC_EGRESS));
     }
 
-    // With ifindex, should be valid
+    // With iface, should be valid
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-        char opt[] = "ifindex=1";
+        char opt[] = "iface=1";
         assert_ok(bf_hookopts_new(&hookopts));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt));
         assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_TC_INGRESS));
@@ -501,6 +501,28 @@ static void hookopts_validate_iface(void **state)
     assert_ok(bf_hookopts_parse_opt(hookopts, opt));
 
     // iface= fulfills the XDP and TC requirement
+    assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_XDP));
+    assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_TC_INGRESS));
+    assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_TC_EGRESS));
+
+    // Other hooks don't support it
+    assert_err(bf_hookopts_validate(hookopts, BF_HOOK_NF_LOCAL_IN));
+    assert_err(bf_hookopts_validate(hookopts, BF_HOOK_CGROUP_SKB_INGRESS));
+    assert_err(
+        bf_hookopts_validate(hookopts, BF_HOOK_CGROUP_SOCK_ADDR_CONNECT4));
+}
+
+static void hookopts_validate_ifindex(void **state)
+{
+    _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+    char opt[] = "ifindex=1";
+
+    (void)state;
+
+    assert_ok(bf_hookopts_new(&hookopts));
+    assert_ok(bf_hookopts_parse_opt(hookopts, opt));
+
+    // The deprecated ifindex= also fulfills the XDP and TC requirement
     assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_XDP));
     assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_TC_INGRESS));
     assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_TC_EGRESS));
@@ -534,11 +556,11 @@ static void hookopts_validate_cgroup_skb(void **state)
         assert_ok(bf_hookopts_validate(hookopts, BF_HOOK_CGROUP_SKB_EGRESS));
     }
 
-    // cgroup_skb doesn't support ifindex
+    // cgroup_skb doesn't support iface
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
         char opt1[] = "cgpath=/sys/fs/cgroup";
-        char opt2[] = "ifindex=1";
+        char opt2[] = "iface=1";
         assert_ok(bf_hookopts_new(&hookopts));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt1));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt2));
@@ -572,11 +594,11 @@ static void hookopts_validate_cgroup_sock_addr(void **state)
             bf_hookopts_validate(hookopts, BF_HOOK_CGROUP_SOCK_ADDR_CONNECT6));
     }
 
-    // cgroup_sock_addr doesn't support ifindex
+    // cgroup_sock_addr doesn't support iface
     {
         _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
         char opt1[] = "cgpath=/sys/fs/cgroup";
-        char opt2[] = "ifindex=1";
+        char opt2[] = "iface=1";
         assert_ok(bf_hookopts_new(&hookopts));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt1));
         assert_ok(bf_hookopts_parse_opt(hookopts, opt2));
@@ -731,7 +753,7 @@ static void hookopts_pack_empty(void **state)
 static void hookopts_dump(void **state)
 {
     _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-    char opt1[] = "ifindex=42";
+    char opt1[] = "iface=42";
     char opt2[] = "family=inet4";
     prefix_t prefix = {};
 
@@ -776,7 +798,7 @@ static void hookopts_dump_iface(void **state)
 static void hookopts_dump_all_options(void **state)
 {
     _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-    char opt1[] = "ifindex=42";
+    char opt1[] = "iface=42";
     char opt2[] = "cgpath=/sys/fs/cgroup";
     char opt3[] = "family=inet4";
     char opt4[] = "priorities=100-200";
@@ -846,7 +868,7 @@ static void hookopts_parse_opts_list(void **state)
     _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
     _free_bf_list_ bf_list *opts = NULL;
     bf_list_ops free_ops = bf_list_ops_default(bf_freep, NULL);
-    char *opt1 = strdup("ifindex=42");
+    char *opt1 = strdup("iface=42");
     char *opt2 = strdup("family=inet4");
     char *opt3 = strdup("priorities=100-200");
 
@@ -870,7 +892,7 @@ static void hookopts_parse_opts_list(void **state)
     assert_int_equal(hookopts->ifindex, 42);
     assert_int_equal(hookopts->priorities[0], 100);
     assert_int_equal(hookopts->priorities[1], 200);
-    assert_true(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFINDEX));
+    assert_true(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFACE));
     assert_true(bf_hookopts_is_used(hookopts, BF_HOOKOPTS_PRIORITIES));
 }
 
@@ -911,6 +933,7 @@ int main(void)
         cmocka_unit_test(hookopts_validate_xdp),
         cmocka_unit_test(hookopts_validate_tc),
         cmocka_unit_test(hookopts_validate_iface),
+        cmocka_unit_test(hookopts_validate_ifindex),
         cmocka_unit_test(hookopts_validate_cgroup_skb),
         cmocka_unit_test(hookopts_validate_cgroup_sock_addr),
         cmocka_unit_test(hookopts_validate_nf),

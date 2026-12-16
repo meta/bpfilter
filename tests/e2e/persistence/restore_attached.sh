@@ -6,7 +6,7 @@
 make_sandbox
 
 # Create and attach chain, verify filtering works
-${FROM_NS} ${BFCLI} chain set --from-str "chain test_chain BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT"
+${FROM_NS} ${BFCLI} chain set --from-str "chain test_chain BF_HOOK_XDP{iface=${VETH_NS}} ACCEPT"
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 
 # Chain is discoverable from bpffs with correct interface
@@ -15,7 +15,7 @@ echo "$chain_output"
 echo "$chain_output" | grep -q "iface=${VETH_NS}"
 
 # Attached chain with sets: set elements and filtering persist
-${FROM_NS} ${BFCLI} chain set --from-str "chain test_chain BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
+${FROM_NS} ${BFCLI} chain set --from-str "chain test_chain BF_HOOK_XDP{iface=${VETH_NS}} ACCEPT
     set myset (ip4.saddr) in { ${HOST_IP_ADDR}; 192.168.1.2 }
     set empty_set (ip4.saddr) in {}
     rule (ip4.saddr) in myset counter DROP

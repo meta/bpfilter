@@ -17,3 +17,7 @@ ${BFCLI} ruleset set --dry-run --from-str "chain iface BF_HOOK_TC_INGRESS{iface=
 (! ${BFCLI} ruleset set --dry-run --from-str "chain iface BF_HOOK_XDP{ifindex=1,iface=lo} ACCEPT")
 (! ${BFCLI} ruleset set --dry-run --from-str "chain iface BF_HOOK_XDP{iface=lo,ifindex=1} ACCEPT")
 (! ${BFCLI} ruleset set --dry-run --from-str "chain iface BF_HOOK_NF_LOCAL_IN{priorities=1-2,iface=lo} ACCEPT")
+
+# ifindex= is deprecated, but still accepted
+output=$(${BFCLI} ruleset set --dry-run --from-str "chain ifindex BF_HOOK_XDP{ifindex=1} ACCEPT" 2>&1)
+echo "${output}" | grep -q "ifindex= hook option is deprecated"

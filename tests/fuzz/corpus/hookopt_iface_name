@@ -1,0 +1,1 @@
+chain test BF_HOOK_TC_INGRESS {iface=eth0} DROP
