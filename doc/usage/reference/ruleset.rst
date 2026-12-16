@@ -29,14 +29,14 @@ Example
 .. code-block:: text
 
     # Block selected sources on an ingress interface.
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         set blocklist (ip4.saddr) in { 192.0.2.1; 192.0.2.2 }
         rule
             (ip4.saddr) in blocklist
             counter
             DROP
 
-Don't forget to replace the interface index with the index of the interface you want to filter on, see :doc:`../how-to/block-addresses`.
+Don't forget to replace ``eth0`` with the interface you want to filter on, see :doc:`../how-to/block-addresses`.
 
 Definitions
 -----------
