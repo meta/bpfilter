@@ -47,6 +47,12 @@ Hook options
      - ``BF_HOOK_XDP``, ``BF_HOOK_TC_INGRESS``, ``BF_HOOK_TC_EGRESS``
      - N/A
      - Interface index to attach the program to.
+   * - ``iface=$IFACE``
+     - N/A
+     - ``BF_HOOK_XDP``, ``BF_HOOK_TC_INGRESS``, ``BF_HOOK_TC_EGRESS``
+     - Interface name (e.g. ``eth0``) or index to attach the program to.
+       Alternative to ``ifindex=`` for users who only know the interface
+       name. Only one of ``iface=``/``ifindex=`` can be used.
    * - ``cgpath=$CGROUP_PATH``
      - ``BF_HOOK_CGROUP_SKB_*``, ``BF_HOOK_CGROUP_SOCK_ADDR_*``
      - N/A
@@ -66,6 +72,7 @@ Example
 .. code-block:: text
 
     chain xdp_filter BF_HOOK_XDP{ifindex=2} ACCEPT
+    chain xdp_by_name BF_HOOK_XDP{iface=eth0} ACCEPT
     chain local_input BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT
     chain workload_egress BF_HOOK_CGROUP_SKB_EGRESS{cgpath=/sys/fs/cgroup/my.slice} ACCEPT
 
