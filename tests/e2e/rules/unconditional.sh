@@ -10,7 +10,7 @@ ping -c 1 -W 0.1 ${NS_IP_ADDR}
 
 # Set-map, logging and counter fixups resolve when later rules are unreachable.
 ${FROM_NS} ${BFCLI} chain set --from-str \
-    "chain c BF_HOOK_XDP{ifindex=${NS_IFINDEX}} NEXT \
+    "chain c BF_HOOK_XDP{iface=${VETH_NS}} NEXT \
      set s (ip4.daddr) in {} \
      rule meta.l3_proto not ipv4 NEXT \
      rule (ip4.daddr) in s counter DROP \
@@ -27,7 +27,7 @@ test "$(get_counter c 6)" = "0"
 
 # Adding a condition to DROP makes later rules and the policy reachable.
 ${FROM_NS} ${BFCLI} chain update --from-str \
-    "chain c BF_HOOK_XDP{ifindex=${NS_IFINDEX}} NEXT \
+    "chain c BF_HOOK_XDP{iface=${VETH_NS}} NEXT \
      set s (ip4.daddr) in {} \
      rule meta.l3_proto not ipv4 NEXT \
      rule (ip4.daddr) in s counter DROP \
@@ -43,7 +43,7 @@ test "$(get_counter c 6)" -gt 0
 for matcher in '(ip4.saddr) not in {}' 'meta.probability eq 100%' \
     'meta.probability not eq 0%'; do
     ${FROM_NS} ${BFCLI} chain set --from-str \
-        "chain c BF_HOOK_XDP{ifindex=${NS_IFINDEX}} NEXT \
+        "chain c BF_HOOK_XDP{iface=${VETH_NS}} NEXT \
          rule meta.l3_proto not ipv4 NEXT \
          rule $matcher counter DROP \
          rule NEXT"
