@@ -14,21 +14,14 @@ List the interfaces, and pick the one receiving the traffic you want to filter:
     lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP>
     eth0@if2         UP             6e:51:fe:e4:18:45 <BROADCAST,MULTICAST,UP,LOWER_UP>
 
-bpfilter needs the index of the interface, not its name. Replace ``eth0`` with your interface:
-
-.. code-block:: shell
-
-    $ cat /sys/class/net/eth0/ifindex
-    2
-
 Create the chain
 ----------------
 
-Write the following in ``block_sources.bf``. Replace ``2`` with the index of your interface, and the addresses with the ones you want to block:
+Write the following in ``block_sources.bf``. Replace ``eth0`` with your interface, and the addresses with the ones you want to block:
 
 .. code-block:: text
 
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         set blocklist (ip4.saddr) in { 192.0.2.1; 192.0.2.2 }
         rule
             (ip4.saddr) in blocklist
@@ -53,7 +46,7 @@ Send some traffic to the interface from one of the blocked addresses, then print
 .. code-block:: shell
 
     $ sudo bfcli chain get --name block_sources
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         counters policy 8 packets 628 bytes; error 0 packets 0 bytes
         set blocklist (ip4.saddr) in {
             192.0.2.1

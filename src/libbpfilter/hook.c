@@ -223,6 +223,9 @@ static int _bf_hookopts_ifindex_parse(struct bf_hookopts *hookopts,
     hookopts->ifindex = (int)ifindex;
     hookopts->used_opts |= BF_FLAG(BF_HOOKOPTS_IFINDEX);
 
+    bf_warn(
+        "ifindex= hook option is deprecated, use iface= instead, it accepts an interface name or index");
+
     return 0;
 }
 
@@ -413,6 +416,8 @@ static struct bf_hookopts_ops
     int (*parse)(struct bf_hookopts *, const char *);
     void (*dump)(const struct bf_hookopts *, prefix_t *);
 } _bf_hookopts_ops[] = {
+    /** @deprecated Hook option `ifindex=` is deprecated, use `iface=` instead:
+     * it accepts an interface name or index. */
     [BF_HOOKOPTS_IFINDEX] =
         {
             .name = "ifindex",

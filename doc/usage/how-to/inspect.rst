@@ -11,7 +11,7 @@ Let's use the chain created in :doc:`block-addresses` as an example:
 .. code-block:: shell
 
     $ sudo bfcli chain get --name block_sources
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         counters policy 8 packets 628 bytes; error 0 packets 0 bytes
         set blocklist (ip4.saddr) in {
             192.0.2.1
@@ -38,7 +38,7 @@ Add ``log`` to the rule you are interested in. For example, edit ``block_sources
 
 .. code-block:: text
 
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         set blocklist (ip4.saddr) in { 192.0.2.1; 192.0.2.2 }
         rule
             (ip4.saddr) in blocklist
