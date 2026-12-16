@@ -650,6 +650,19 @@ int bf_chain_update(const struct bf_chain *chain)
 int bf_chain_update_set(const char *name, const struct bf_set *to_add,
                         const struct bf_set *to_remove)
 {
+    const struct bf_set *deltas[1] = {to_add};
+    const struct bf_set *removes[1] = {to_remove};
+
+    assert(name);
+    assert(to_add);
+    assert(to_remove);
+
+    return bf_chain_update_sets(name, deltas, removes, 1);
+}
+
+int bf_chain_update_sets(const char *name, const struct bf_set *const *to_add,
+                         const struct bf_set *const *to_remove, size_t count)
+{
     _clean_bf_lock_ struct bf_lock lock = bf_lock_default();
     _free_bf_chain_ struct bf_chain *old_chain = NULL;
     _free_bf_chain_ struct bf_chain *new_chain = NULL;
@@ -659,9 +672,21 @@ int bf_chain_update_set(const char *name, const struct bf_set *to_add,
     assert(name);
     assert(to_add);
     assert(to_remove);
+    if (count == 0)
+        return bf_err_r(-EINVAL, "count must be greater than 0");
 
-    if (!bf_streq(to_add->name, to_remove->name))
-        return bf_err_r(-EINVAL, "to_add->name must match to_remove->name");
+    for (size_t i = 0; i < count; ++i) {
+        const char *set_name = to_add[i] ? to_add[i]->name : NULL;
+
+        if (!set_name && to_remove[i])
+            set_name = to_remove[i]->name;
+        if (!set_name)
+            return bf_err_r(-EINVAL, "delta %zu names no set", i);
+        if (to_add[i] && to_remove[i] &&
+            !bf_streq(to_add[i]->name, to_remove[i]->name))
+            return bf_err_r(-EINVAL,
+                            "to_add->name must match to_remove->name");
+    }
 
     r = bf_lock_init_for_chain(&lock, name, BF_LOCK_READ, BF_LOCK_WRITE, false);
     if (r)
@@ -675,9 +700,17 @@ int bf_chain_update_set(const char *name, const struct bf_set *to_add,
     if (r)
         return r;
 
-    r = bf_chain_apply_set_delta(new_chain, to_add->name, to_add, to_remove);
-    if (r)
-        return r;
+    /* Every delta is validated and applied to the copy before it is
+     * published, so a failure in any delta leaves the installed chain
+     * untouched: all the sets are updated together or not at all. */
+    for (size_t i = 0; i < count; ++i) {
+        const char *set_name = to_add[i] ? to_add[i]->name : to_remove[i]->name;
+
+        r = bf_chain_apply_set_delta(new_chain, set_name, to_add[i],
+                                     to_remove[i]);
+        if (r)
+            return r;
+    }
 
     return _bf_chain_update(&lock, old_chain, old_handle, new_chain, true);
 }
