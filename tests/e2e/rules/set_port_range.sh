@@ -12,7 +12,7 @@ udp_send() {
 
 # TC egress on the namespace's loopback (ifindex 1) runs before the write
 # returns, so the counter is up to date when it is read.
-${FROM_NS} ${BFCLI} chain set --from-str "chain tc BF_HOOK_TC_EGRESS{ifindex=1} ACCEPT
+${FROM_NS} ${BFCLI} chain set --from-str "chain tc BF_HOOK_TC_EGRESS{iface=lo} ACCEPT
     rule (udp.dport) in { 9990-9992 } counter ACCEPT"
 
 # Both ends of the range match, the ports just outside it don't
@@ -26,7 +26,7 @@ ${FROM_NS} ${BFCLI} chain flush --name tc
 
 # update-set accepts ranges too, and a single port can be removed from one:
 # every port but 9991 matches afterwards
-${FROM_NS} ${BFCLI} chain set --from-str "chain tc BF_HOOK_TC_EGRESS{ifindex=1} ACCEPT
+${FROM_NS} ${BFCLI} chain set --from-str "chain tc BF_HOOK_TC_EGRESS{iface=lo} ACCEPT
     set ports (udp.dport) in { 9990-9992 }
     rule (udp.dport) in ports counter ACCEPT"
 ${FROM_NS} ${BFCLI} chain update-set --name tc --set-name ports --remove 9991 --add 9993-9994

@@ -11,7 +11,7 @@ You need the name of the chain. If you don't remember it, print the ruleset:
 .. code-block:: shell
 
     $ sudo bfcli ruleset get
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         counters policy 0 packets 0 bytes; error 0 packets 0 bytes
         set blocklist (ip4.saddr) in {
             192.0.2.1
@@ -35,7 +35,7 @@ You can also print a single chain to be sure it's the one you want to remove. Le
 .. code-block:: shell
 
     $ sudo bfcli chain get --name block_sources
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         counters policy 0 packets 0 bytes; error 0 packets 0 bytes
         set blocklist (ip4.saddr) in {
             192.0.2.1

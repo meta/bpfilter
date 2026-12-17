@@ -9,7 +9,7 @@ Print the existing chain
 .. code-block:: shell
 
     $ sudo bfcli chain get --name block_sources
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         counters policy 4 packets 292 bytes; error 0 packets 0 bytes
         set blocklist (ip4.saddr) in {
             192.0.2.1
@@ -29,7 +29,7 @@ Edit the file defining the chain, ``block_sources.bf`` here. For example, to blo
 
 .. code-block:: text
 
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         set blocklist (ip4.saddr) in { 192.0.2.1; 192.0.2.2; 192.0.2.3 }
         rule
             (ip4.saddr) in blocklist
@@ -51,7 +51,7 @@ Validate and update
     $ sudo bfcli chain update --from-file block_sources.bf
     warning: Hook options are ignored when updating a chain
     $ sudo bfcli chain get --name block_sources
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         counters policy 0 packets 0 bytes; error 0 packets 0 bytes
         set blocklist (ip4.saddr) in {
             192.0.2.1

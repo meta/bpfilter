@@ -140,7 +140,7 @@ struct bf_hookopts
     // Options
     uint32_t used_opts;
 
-    // XDP and TC
+    // XDP and TC, set by ifindex= or iface=
     int ifindex;
 
     // cgroup_skb and cgroup_sock_addr
@@ -157,6 +157,7 @@ enum bf_hookopts_type
     BF_HOOKOPTS_CGPATH,
     BF_HOOKOPTS_FAMILY,
     BF_HOOKOPTS_PRIORITIES,
+    BF_HOOKOPTS_IFACE,
     _BF_HOOKOPTS_MAX,
 };
 
@@ -266,3 +267,18 @@ int bf_hookopts_validate(const struct bf_hookopts *hookopts, enum bf_hook hook);
  */
 #define bf_hookopts_is_used(hookopts, type)                                    \
     ((hookopts)->used_opts & BF_FLAG(type))
+
+/**
+ * Check if the interface to attach to is defined.
+ *
+ * `ifindex=` and `iface=` both define `bf_hookopts.ifindex`, only one of them
+ * can be used.
+ *
+ * @param hookopts Pointer to the `bf_hookopts` structure. Can't be NULL.
+ * @return True if `ifindex=` or `iface=` is used, false otherwise.
+ */
+static inline bool bf_hookopts_has_ifindex(const struct bf_hookopts *hookopts)
+{
+    return bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFINDEX) ||
+           bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFACE);
+}

@@ -6,7 +6,7 @@ A hook is a location in the kernel where a chain can be attached to filter packe
 On an interface: XDP and TC
 ---------------------------
 
-XDP and TC chains are attached to a network interface, defined by its index. XDP is the first hook to see a packet received by the interface, before the kernel's network stack processes it. TC ingress comes a bit later, and TC egress sees the packets leaving through the interface.
+XDP and TC chains are attached to a network interface, defined by its name or index. XDP is the first hook to see a packet received by the interface, before the kernel's network stack processes it. TC ingress comes a bit later, and TC egress sees the packets leaving through the interface.
 
 Let's take ``ping`` as an example: the request leaves the host, and the reply comes back in. A chain attached to XDP only sees incoming packets, so it can drop the reply, but the request is long gone. If you want to stop the request itself, use TC egress or Netfilter's local output hook.
 
