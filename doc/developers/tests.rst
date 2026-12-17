@@ -388,6 +388,9 @@ Each VM has one virtual CPU and 1 GiB RAM. The harness mounts bpffs and cgroup2,
 then runs the selected native test with the prebuilt binaries. The tests still
 create their own sandboxes inside the VM.
 
+CTest gives every kernel VM test the same resource lock, so one CTest process
+runs only one VM at a time. Direct harness calls are not serialized.
+
 Guest output is saved to ``build/vng-logs/TIMESTAMP/guest.log``. The harness
 returns the VM's exit status, including failures reported by CTest.
 
