@@ -5,69 +5,71 @@
 
 #include "cgen/handle.h"
 
+#include <errno.h>
 #include <fcntl.h>
 
 #include <bpfilter/helper.h>
-#include <bpfilter/pack.h>
 
+#include "cgen/prog/map.h"
 #include "core/lock.h"
 #include "mock.h"
 #include "test.h"
 
-/* Pack a handle named `prog_name`, then restore it while the program pin
- * opens as `fd`. */
-static int _restore(const char *prog_name, int fd)
+static void new_from_pin_failure(void **state)
 {
     _free_bf_handle_ struct bf_handle *handle = NULL;
-    _free_bf_handle_ struct bf_handle *restored = NULL;
-    _free_bf_wpack_ bf_wpack_t *wpack = NULL;
-    _free_bf_rpack_ bf_rpack_t *rpack = NULL;
     _cleanup_close_ int dir_fd = -1;
     struct bf_lock lock = bf_lock_default();
-    const void *data;
-    size_t data_len;
+    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
 
-    assert_ok(bf_handle_new(&handle, prog_name));
-    assert_ok(bf_wpack_new(&wpack));
-    assert_ok(bf_handle_pack(handle, wpack));
-    assert_ok(bf_wpack_get_data(wpack, &data, &data_len));
-    assert_ok(bf_rpack_new(&rpack, data, data_len));
+    (void)state;
+    (void)mock;
 
     assert_fd(dir_fd = open("/", O_DIRECTORY | O_RDONLY));
     lock.chain_fd = dir_fd;
 
-    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
-    bft_mock_syscall_set_retval(fd);
-
-    return bf_handle_new_from_pack(&restored, &lock, bf_rpack_root(rpack));
+    // Neither the pinned link nor the pinned program can be opened
+    bft_mock_syscall_set_retval(-EPERM);
+    assert_err(bf_handle_new_from_pin(&handle, &lock));
+    assert_null(handle);
 }
 
-static void new_from_pack_invalid_prog_name(void **state)
+static void unload_closes_persistence_maps(void **state)
 {
-    _cleanup_close_ int fd = -1;
+    _free_bf_handle_ struct bf_handle *handle = NULL;
+    _cleanup_close_ int source_fd = -1;
+    struct bf_map source = {};
+    int ctx_fd;
+    int hookopts_fd;
 
     (void)state;
 
-    assert_fd(fd = open("/dev/null", O_RDONLY));
-    assert_err(_restore("../bf_prog", fd));
-}
+    assert_fd(source_fd = open("/", O_DIRECTORY | O_RDONLY));
+    source.fd = source_fd;
 
-static void new_from_pack_prog_name(void **state)
-{
-    // The restored handle owns the fd
-    int fd = open("/dev/null", O_RDONLY);
+    assert_ok(bf_handle_new(&handle, BF_PROG_NAME));
+    assert_ok(bf_map_dup(&handle->ctx, &source));
+    assert_ok(bf_map_dup(&handle->hookopts, &source));
+    ctx_fd = handle->ctx->fd;
+    hookopts_fd = handle->hookopts->fd;
 
-    (void)state;
+    bf_handle_unload(handle);
+    assert_null(handle->ctx);
+    assert_null(handle->hookopts);
+    assert_int_equal(fcntl(ctx_fd, F_GETFD), -1);
+    assert_int_equal(errno, EBADF);
+    assert_int_equal(fcntl(hookopts_fd, F_GETFD), -1);
+    assert_int_equal(errno, EBADF);
 
-    assert_fd(fd);
-    assert_ok(_restore(BF_PROG_NAME, fd));
+    // Unloading an already unloaded handle is safe.
+    bf_handle_unload(handle);
 }
 
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(new_from_pack_invalid_prog_name),
-        cmocka_unit_test(new_from_pack_prog_name),
+        cmocka_unit_test(new_from_pin_failure),
+        cmocka_unit_test(unload_closes_persistence_maps),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

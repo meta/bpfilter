@@ -79,7 +79,7 @@ make_sandbox
 ${FROM_NS} ${BFCLI} chain set --from-str "chain test BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
     rule (ip4.saddr) in { 192.168.1.1 } DROP
     rule (ip4.saddr) in {} ACCEPT"
-# Verify only 1 set map was pinned (empty set should not create a map)
-MAP_COUNT=$(${FROM_NS} find ${WORKDIR}/bpf/bpfilter/test/ -name 'bf_set_*' | wc -l)
+# Verify only 1 set map was created (empty set should not create a map)
+MAP_COUNT=$(chain_map_ids test bf_set_ | wc -l)
 [ "${MAP_COUNT}" -eq 1 ] || { echo "ERROR: Expected 1 set map, found ${MAP_COUNT}"; exit 1; }
 

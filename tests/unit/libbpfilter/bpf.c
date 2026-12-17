@@ -192,6 +192,110 @@ static void bpf_obj_get_info_failure(void **state)
     assert_err(bf_bpf_obj_get_info(10, &info, sizeof(info)));
 }
 
+static void bpf_prog_get_fd_by_id_success(void **state)
+{
+    int fd = -1;
+    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
+
+    (void)state;
+    (void)mock;
+
+    bft_mock_syscall_set_retval(20);
+    assert_ok(bf_bpf_prog_get_fd_by_id(1, &fd));
+    assert_int_equal(fd, 20);
+}
+
+static void bpf_prog_get_fd_by_id_failure(void **state)
+{
+    int fd = -1;
+    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
+
+    (void)state;
+    (void)mock;
+
+    bft_mock_syscall_set_retval(-ENOENT);
+    assert_err(bf_bpf_prog_get_fd_by_id(1, &fd));
+    assert_int_equal(fd, -1);
+}
+
+static void bpf_map_get_fd_by_id_success(void **state)
+{
+    int fd = -1;
+    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
+
+    (void)state;
+    (void)mock;
+
+    bft_mock_syscall_set_retval(20);
+    assert_ok(bf_bpf_map_get_fd_by_id(1, &fd));
+    assert_int_equal(fd, 20);
+}
+
+static void bpf_map_get_fd_by_id_failure(void **state)
+{
+    int fd = -1;
+    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
+
+    (void)state;
+    (void)mock;
+
+    bft_mock_syscall_set_retval(-ENOENT);
+    assert_err(bf_bpf_map_get_fd_by_id(1, &fd));
+    assert_int_equal(fd, -1);
+}
+
+static void bpf_prog_bind_map_success(void **state)
+{
+    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
+
+    (void)state;
+    (void)mock;
+
+    bft_mock_syscall_set_retval(0);
+    assert_ok(bf_bpf_prog_bind_map(10, 11));
+}
+
+static void bpf_prog_bind_map_failure(void **state)
+{
+    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
+
+    (void)state;
+    (void)mock;
+
+    bft_mock_syscall_set_retval(-EBADF);
+    assert_err(bf_bpf_prog_bind_map(10, 11));
+}
+
+static void bpf_prog_get_map_ids_success(void **state)
+{
+    _cleanup_free_ uint32_t *ids = NULL;
+    uint32_t n_ids = 1;
+    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
+
+    (void)state;
+    (void)mock;
+
+    // The mock doesn't fill the program info: the program holds no map
+    bft_mock_syscall_set_retval(0);
+    assert_ok(bf_bpf_prog_get_map_ids(10, &ids, &n_ids));
+    assert_null(ids);
+    assert_int_equal(n_ids, 0);
+}
+
+static void bpf_prog_get_map_ids_failure(void **state)
+{
+    uint32_t *ids = NULL;
+    uint32_t n_ids = 1;
+    _clean_bft_mock_ bft_mock mock = bft_mock_get(syscall);
+
+    (void)state;
+    (void)mock;
+
+    bft_mock_syscall_set_retval(-EBADF);
+    assert_err(bf_bpf_prog_get_map_ids(10, &ids, &n_ids));
+    assert_null(ids);
+}
+
 static void bpf_obj_pin_success(void **state)
 {
     int r;
@@ -554,6 +658,14 @@ int main(void)
         cmocka_unit_test(bpf_map_get_info_failure),
         cmocka_unit_test(bpf_obj_get_info_success),
         cmocka_unit_test(bpf_obj_get_info_failure),
+        cmocka_unit_test(bpf_prog_get_fd_by_id_success),
+        cmocka_unit_test(bpf_prog_get_fd_by_id_failure),
+        cmocka_unit_test(bpf_map_get_fd_by_id_success),
+        cmocka_unit_test(bpf_map_get_fd_by_id_failure),
+        cmocka_unit_test(bpf_prog_bind_map_success),
+        cmocka_unit_test(bpf_prog_bind_map_failure),
+        cmocka_unit_test(bpf_prog_get_map_ids_success),
+        cmocka_unit_test(bpf_prog_get_map_ids_failure),
         cmocka_unit_test(bpf_obj_pin_success),
         cmocka_unit_test(bpf_obj_pin_relative),
         cmocka_unit_test(bpf_obj_get_success),

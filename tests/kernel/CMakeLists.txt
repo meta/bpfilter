@@ -82,6 +82,7 @@ function(bf_add_kernel_tests requested_version)
                 PROPERTIES
                     LABELS "kernel;${version}"
                     FIXTURES_REQUIRED "build.e2e;${build_fixture}"
+                    RESOURCE_LOCK "bf_kernel_vm"
         )
     endforeach()
 endfunction()
