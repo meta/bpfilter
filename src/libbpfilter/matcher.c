@@ -74,6 +74,10 @@ struct bf_matcher
  * Tries base-10 first. If that fails to consume the full string, retries
  * as base-16 (accepts "0x" prefix). Returns -EINVAL if neither succeeds.
  *
+ * `strtoul()` skips leading whitespaces and negates the value of a string
+ * starting with a minus sign, so "-18446744073709551615" would be parsed
+ * as 1. Only strings starting with a decimal or hexadecimal digit are valid.
+ *
  * @param str String to parse. Must not be NULL.
  * @param value Parsed value. Must not be NULL.
  * @return 0 on success, negative errno on failure.
@@ -85,7 +89,7 @@ static int _bf_strtoul(const char *str, unsigned long *value)
     assert(str);
     assert(value);
 
-    if (*str == '\0')
+    if (!isxdigit(*str))
         return -EINVAL;
 
     errno = 0;
@@ -295,8 +299,9 @@ static int _bf_parse_l4_port(enum bf_matcher_type type, enum bf_matcher_op op,
     unsigned long port;
     char *endptr;
 
+    // strtoul() negates the value of a string starting with a minus sign.
     port = strtoul(raw_payload, &endptr, BF_BASE_10);
-    if (*endptr == '\0' && port <= UINT16_MAX) {
+    if (isdigit(*raw_payload) && *endptr == '\0' && port <= UINT16_MAX) {
         *(uint16_t *)payload = htobe16((uint16_t)port);
         return 0;
     }
@@ -527,6 +532,7 @@ static int _bf_parse_ipv4_net(enum bf_matcher_type type, enum bf_matcher_op op,
     struct bf_ip4_lpm_key *addr = payload;
     char buf[BF_IPV4_NET_MAX_LEN];
     char *strip, *strmask, *endptr;
+    unsigned long prefixlen;
     int r;
 
     bf_strncpy(buf, BF_IPV4_NET_MAX_LEN, raw_payload);
@@ -542,9 +548,12 @@ static int _bf_parse_ipv4_net(enum bf_matcher_type type, enum bf_matcher_op op,
     if (r != 1)
         goto err;
 
-    addr->prefixlen = strtoul(strmask, &endptr, BF_BASE_10);
-    if (*endptr != '\0' || addr->prefixlen > 32)
+    /* Check the prefix length before it is stored in 32 bits, or
+     * "/4294967304" would be accepted as "/8". */
+    prefixlen = strtoul(strmask, &endptr, BF_BASE_10);
+    if (!isdigit(*strmask) || *endptr != '\0' || prefixlen > 32)
         goto err;
+    addr->prefixlen = (uint32_t)prefixlen;
 
     return 0;
 
@@ -611,6 +620,7 @@ static int _bf_parse_ipv6_net(enum bf_matcher_type type, enum bf_matcher_op op,
     struct bf_ip6_lpm_key *addr = payload;
     char buf[BF_IPV6_NET_MAX_LEN];
     char *strip, *strmask, *endptr;
+    unsigned long prefixlen;
     int r;
 
     bf_strncpy(buf, BF_IPV6_NET_MAX_LEN, raw_payload);
@@ -626,9 +636,12 @@ static int _bf_parse_ipv6_net(enum bf_matcher_type type, enum bf_matcher_op op,
     if (r != 1)
         goto err;
 
-    addr->prefixlen = strtoul(strmask, &endptr, BF_BASE_10);
-    if (*endptr != '\0' || addr->prefixlen > 128)
+    /* Check the prefix length before it is stored in 32 bits, or
+     * "/4294967328" would be accepted as "/32". */
+    prefixlen = strtoul(strmask, &endptr, BF_BASE_10);
+    if (!isdigit(*strmask) || *endptr != '\0' || prefixlen > 128)
         goto err;
+    addr->prefixlen = (uint32_t)prefixlen;
 
     return 0;
 

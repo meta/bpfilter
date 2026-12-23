@@ -1413,6 +1413,13 @@ static void new_from_raw_invalid(void **state)
     assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_TCP_DPORT,
                                        BF_MATCHER_EQ, "99999", false));
 
+    // Test negative port, strtoul() would wrap it to 80 (-(2^64 - 80))
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_TCP_DPORT,
+                                       BF_MATCHER_EQ, "-18446744073709551536",
+                                       false));
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_TCP_DPORT,
+                                       BF_MATCHER_EQ, "-80", false));
+
     // Test invalid protocol
     assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP4_PROTO,
                                        BF_MATCHER_EQ, "invalid_proto", false));
@@ -1506,6 +1513,16 @@ static void ipv4_network_invalid(void **state)
     assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP4_DNET,
                                        BF_MATCHER_IN, "999.999.999.999/8",
                                        false));
+
+    // Test with a prefix length truncated to 24 in 32 bits (2^32 + 24)
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP4_SNET,
+                                       BF_MATCHER_EQ, "192.168.0.0/4294967320",
+                                       false));
+
+    // Test with a negative prefix length, wrapped to 24 (-(2^64 - 24))
+    assert_err(
+        bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP4_DNET, BF_MATCHER_EQ,
+                                "192.168.0.0/-18446744073709551592", false));
 }
 
 static void ipv6_network_invalid(void **state)
@@ -1525,6 +1542,16 @@ static void ipv6_network_invalid(void **state)
     // Test with invalid IPv6 address
     assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_DNET,
                                        BF_MATCHER_IN, "gggg::/64", false));
+
+    // Test with a prefix length truncated to 64 in 32 bits (2^32 + 64)
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_SNET,
+                                       BF_MATCHER_EQ, "2001:db8::/4294967360",
+                                       false));
+
+    // Test with a negative prefix length, wrapped to 64 (-(2^64 - 64))
+    assert_err(
+        bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_DNET, BF_MATCHER_EQ,
+                                "2001:db8::/-18446744073709551552", false));
 }
 
 static void icmp_code(void **state)
@@ -1999,6 +2026,21 @@ static void error_paths_parse(void **state)
     assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_ICMP_CODE,
                                        BF_MATCHER_EQ, "256",
                                        false)); // Too large
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_ICMP_CODE,
+                                       BF_MATCHER_EQ, "-1", false));
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_ICMP_CODE,
+                                       BF_MATCHER_EQ, "-18446744073709551615",
+                                       false)); // strtoul() wraps it to 1
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_ICMP_CODE,
+                                       BF_MATCHER_EQ, " 1", false));
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_ICMP_CODE,
+                                       BF_MATCHER_EQ, "", false));
+
+    // Test _bf_parse_u32_range error path with a negative upper bound
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_FLOW_HASH,
+                                       BF_MATCHER_RANGE,
+                                       "1--18446744073709551615",
+                                       false)); // strtoul() wraps it to 1
 
     // Test _bf_parse_icmp_type error path with invalid type
     assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_ICMP_TYPE,
