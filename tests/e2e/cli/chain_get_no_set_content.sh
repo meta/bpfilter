@@ -20,6 +20,11 @@ ${FROM_NS} ${BFCLI} chain set --from-str "chain test_xdp BF_HOOK_XDP{ifindex=${N
             192.168.1.2
         }
         DROP
+    rule
+        (ip4.daddr) not in {
+            172.16.0.1
+        }
+        DROP
 "
 
 # Without --no-set-content, all elements are printed
@@ -39,6 +44,9 @@ echo "$chain_output" | grep -q 'blocked_ips (ip4.saddr)'
 # Counts are correct
 echo "$chain_output" | grep -q '3 elements, content elided'
 echo "$chain_output" | grep -q '2 elements, content elided'
+# Negation of an anonymous set is preserved when its content is elided
+echo "$chain_output" | grep -q '(ip4.daddr) not in { /\* 1 elements, content elided \*/ }'
+(! echo "$chain_output" | grep -q '(ip4.saddr) not in')
 
 # ruleset get --no-set-content honors the flag too
 ruleset_output=$(${FROM_NS} ${BFCLI} ruleset get --no-set-content)
@@ -47,6 +55,7 @@ echo "$ruleset_output"
 (! echo "$ruleset_output" | grep -q '192.168.1.1')
 echo "$ruleset_output" | grep -q '3 elements, content elided'
 echo "$ruleset_output" | grep -q '2 elements, content elided'
+echo "$ruleset_output" | grep -q '(ip4.daddr) not in { /\* 1 elements, content elided \*/ }'
 
 # ruleset get without the flag still prints elements
 ruleset_output=$(${FROM_NS} ${BFCLI} ruleset get)
