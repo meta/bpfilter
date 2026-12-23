@@ -221,8 +221,8 @@ void bfc_chain_dump(struct bf_chain *chain, struct bf_hookopts *hookopts,
                     (void)fprintf(stdout, ") %s %s", in_str, set->name);
                 } else if (no_set_content) {
                     (void)fprintf(stdout,
-                                  ") in { /* %zu elements, content elided */ }",
-                                  bf_hashset_size(&set->elems));
+                                  ") %s { /* %zu elements, content elided */ }",
+                                  in_str, bf_hashset_size(&set->elems));
                 } else {
                     (void)fprintf(stdout, ") %s {\n", in_str);
 
