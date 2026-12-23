@@ -498,6 +498,10 @@ static int _bf_codegen_fixup(struct bf_codegen *program,
             insn_type = BF_FIXUP_INSN_IMM;
             value = program->handle->smap->fd;
             break;
+        case BF_FIXUP_TYPE_LIMIT_MAP_FD:
+            insn_type = BF_FIXUP_INSN_IMM;
+            value = program->handle->rmap->fd;
+            break;
         case BF_FIXUP_TYPE_SET_MAP_FD: {
             const struct bf_set_group *group =
                 _bf_codegen_find_set_group(program, fixup->attr.set_ptr);
@@ -1095,6 +1099,34 @@ static int _bf_codegen_load_state_map(struct bf_codegen *program)
     return 0;
 }
 
+static int _bf_codegen_load_limit_map(struct bf_codegen *program)
+{
+    uint32_t key = 0;
+    struct bf_ratelimit_data val = {.current = 0, .last_time = 0};
+    int r;
+
+    assert(program);
+
+    if (bf_list_is_empty(&program->runtime.chain->limits))
+        return 0;
+
+    r = bf_map_new(&program->handle->rmap, BF_LIMIT_MAP_NAME, BF_MAP_TYPE_LIMIT,
+                   sizeof(uint32_t), sizeof(struct bf_ratelimit_data),
+                   bf_list_size(&program->runtime.chain->limits));
+    if (r)
+        return bf_err_r(r, "failed to create the rate limit bf_map object");
+
+    r = bf_map_set_elem(program->handle->rmap, &key, &val);
+    if (r)
+        return bf_err_r(r, "failed to set rate limit map elem");
+
+    r = _bf_codegen_fixup(program, BF_FIXUP_TYPE_LIMIT_MAP_FD);
+    if (r)
+        return bf_err_r(r, "failed to fixup rate limit map FD");
+
+    return 0;
+}
+
 static uint64_t _bf_dedup_hash(const void *data, void *ctx)
 {
     return bf_fnv1a(data, *(const size_t *)ctx, bf_fnv1a_init());
@@ -1278,6 +1310,10 @@ int bf_codegen_load(struct bf_codegen *prog)
     r = _bf_codegen_load_state_map(prog);
     if (r)
         return bf_err_r(r, "failed to load the state map");
+
+    r = _bf_codegen_load_limit_map(prog);
+    if (r)
+        return bf_err_r(r, "failed to load the rate limit map");
 
     if (bf_ctx_is_verbose(BF_VERBOSE_BYTECODE))
         bf_codegen_dump_bytecode(prog);

@@ -148,7 +148,7 @@ static void empty_negated_set_header_guard(void **state)
         bool has_guard = false;
 
         assert_ok(bf_chain_new(&chain, "test", cases[i].hook, BF_VERDICT_ACCEPT,
-                               NULL, NULL));
+                               NULL, NULL, NULL));
         assert_ok(bf_set_new_from_raw(&set, "empty", cases[i].key, "{}"));
         assert_ok(bf_rule_new(&rule));
         assert_ok(bft_rule_add_named_set_matcher(rule, set, true));
