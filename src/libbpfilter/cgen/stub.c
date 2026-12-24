@@ -243,6 +243,7 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 
     EMIT(program,
          BPF_ST_MEM(BPF_H, BPF_REG_10, BF_PROG_CTX_OFF(frag_offset), 0));
+    EMIT(program, BPF_ST_MEM(BPF_B, BPF_REG_10, BF_PROG_CTX_OFF(ipv6_eh), 0));
 
     /* Keep the EtherType in r7 for meta.l3_proto. A zero size in r4 skips
      * the header read when the EtherType is neither IPv4 nor IPv6. */

@@ -67,6 +67,33 @@ static_assert(BF_L4_SLICE_LEN % 8 == 0,
 #define BF_COMM_LEN 16
 
 /**
+ * @brief IPv6 extension headers, as number of shifts of 1.
+ *
+ * Used by the IPv6 parser to record the extension headers found in a packet,
+ * and by `BF_MATCHER_IP6_EXTHDR` to build its payload.
+ */
+enum bf_ipv6_exthdr
+{
+    /** Hop-by-Hop Options. */
+    BF_IPV6_EXTHDR_HOP = 0,
+    /** Routing. */
+    BF_IPV6_EXTHDR_ROUTING = 1,
+    /** Fragment. */
+    BF_IPV6_EXTHDR_FRAG = 2,
+    /** Authentication Header. */
+    BF_IPV6_EXTHDR_AH = 3,
+    /** Destination Options. */
+    BF_IPV6_EXTHDR_DST = 4,
+    /** Mobility Header. */
+    BF_IPV6_EXTHDR_MH = 5,
+    /** Host Identity Protocol. */
+    BF_IPV6_EXTHDR_HIP = 6,
+    /** Shim6. */
+    BF_IPV6_EXTHDR_SHIM6 = 7,
+    _BF_IPV6_EXTHDR_MAX,
+};
+
+/**
  * @brief Log option identifiers for per-rule logging.
  */
 enum bf_log_opt

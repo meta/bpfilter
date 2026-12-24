@@ -80,7 +80,8 @@ struct bpf_insn;
 enum bf_elfstub_id
 {
     /**
-     * Walk IPv6 extension headers to find the L4 protocol.
+     * Walk IPv6 extension headers to find the L4 protocol, and record the
+     * extension headers found in the runtime context.
      *
      * `int bf_parse_ipv6(struct bf_runtime *ctx)`
      *

@@ -201,6 +201,12 @@ IPv6
       - :rspan:`1` ``$NEXT_HEADER`` is a transport layer protocol name (e.g. "ICMP", case insensitive), an IPv6 extension header name, or a valid decimal or hexadecimal `internet protocol number`_. Use ``meta.l4_proto`` to match a transport protocol after extension headers.
     * - ``in``
       - ``{$NEXT_HEADER[;...]}``
+    * - :rspan:`1` Extension headers
+      - :rspan:`1` ``ip6.exthdr``
+      - ``any``
+      - :rspan:`1` ``$EXTHDR[,...]``
+      - :rspan:`1` ``$EXTHDR`` is a comma-separated list of one or more IPv6 extension header names (``hop``, ``routing``, ``frag``, ``ah``, ``dst``, ``mh``, ``hip``, or ``shim6``). Names are case-insensitive. See the tip below for the operators and the behavior on fragments.
+    * - ``all``
     * - DSCP
       - ``ip6.dscp``
       - ``eq``
@@ -209,7 +215,19 @@ IPv6
 
 .. tip::
 
-    The following IPv6 extension header names are recognized by bpfilter: hop, routing, frag, ah, dst, mh.
+    The following IPv6 extension header names are recognized by ``ip6.nexthdr``: hop, routing, frag, ah, dst, mh.
+
+.. tip::
+
+   ``ip6.exthdr`` matches the extension headers bpfilter found while walking the packet's IPv6 header chain, wherever they are in the chain:
+
+   - ``any``: the packet must contain at least one of the extension headers defined in the rule. The matcher ``ip6.exthdr any frag,routing`` will match a packet with a Fragment header, a Routing header, or both.
+   - ``all``: the packet must contain all the extension headers defined in the rule. The matcher ``ip6.exthdr all hop,frag`` will match a packet with a Hop-by-Hop Options header and a Fragment header, whatever the other extension headers, but not a packet with only one of them.
+   - ``not``: negate the operator. ``ip6.exthdr not any frag,routing`` will match an IPv6 packet with neither a Fragment header nor a Routing header, and ``ip6.exthdr not all hop,frag`` will match an IPv6 packet that lacks at least one of the two. Negated or not, the matcher never matches a packet that isn't IPv6.
+
+   Only the headers present in the packet are found. A later fragment (non-zero fragment offset) carries the headers up to its Fragment header, the rest of the chain is in the first fragment. For a later fragment, ``ip6.exthdr any dst`` will not match a Destination Options header located after the Fragment header in the original packet, and ``ip6.exthdr not any dst`` will match.
+
+   ``ip6.nexthdr`` used to match an extension header anywhere in the chain. It now only compares the Next Header field of the IPv6 base header, so a rule such as ``ip6.nexthdr eq frag`` that relied on the previous behavior has to be rewritten as ``ip6.exthdr any frag`` (and ``ip6.nexthdr not frag`` as ``ip6.exthdr not any frag``) before the chain is regenerated.
 
 TCP
 ---

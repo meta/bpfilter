@@ -40,6 +40,7 @@
 %s STATE_MATCHER_IP6_ADDR
 %s STATE_MATCHER_IP6_NET
 %s STATE_MATCHER_IP6_DSCP
+%s STATE_MATCHER_IP6_EXTHDR
 %s STATE_MATCHER_PORT
 %s STATE_MATCHER_ICMP_TYPE
 %s STATE_MATCHER_ICMP_CODE
@@ -260,6 +261,16 @@ ip6\.dscp           { BEGIN(STATE_MATCHER_IP6_DSCP); yylval.sval = strdup(yytext
 <STATE_MATCHER_IP6_DSCP>{
     (eq) { yylval.sval = strdup(yytext); return MATCHER_OP; }
     {int}|[0-9a-zA-Z-]+ {
+        BEGIN(INITIAL);
+        yylval.sval = strdup(yytext);
+        return RAW_PAYLOAD;
+    }
+}
+
+ip6\.exthdr         { BEGIN(STATE_MATCHER_IP6_EXTHDR); yylval.sval = strdup(yytext); return MATCHER_TYPE; }
+<STATE_MATCHER_IP6_EXTHDR>{
+    (any|all) { yylval.sval = strdup(yytext); return MATCHER_OP; }
+    ([a-zA-Z0-9]+,?)+ {
         BEGIN(INITIAL);
         yylval.sval = strdup(yytext);
         return RAW_PAYLOAD;

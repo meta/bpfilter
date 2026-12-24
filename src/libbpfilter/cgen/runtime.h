@@ -153,6 +153,10 @@ struct bf_runtime
     __u8 l3_size;
     __u8 l4_size;
 
+    /** IPv6 extension headers found in the packet, as a bitmask of
+     * `BF_IPV6_EXTHDR_*` shifts. */
+    __u8 ipv6_eh;
+
     /** Fragment Offset bits in packet byte order, with flags cleared. */
     __be16 frag_offset;
 

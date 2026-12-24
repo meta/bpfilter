@@ -223,6 +223,26 @@ _bf_matcher_pkt_generate_tcp_flags(struct bf_codegen *program,
     }
 }
 
+/**
+ * @brief Generate the bytecode for `BF_MATCHER_IP6_EXTHDR`.
+ *
+ * The IPv6 parser stores the extension headers it walked in the runtime
+ * context, so there is no packet data to load.
+ *
+ * @param program Program to generate bytecode into. Can't be NULL.
+ * @param matcher Matcher to generate bytecode for. Can't be NULL.
+ * @return 0 on success, negative errno on error.
+ */
+static int _bf_matcher_pkt_generate_ip6_exthdr(struct bf_codegen *program,
+                                               const struct bf_matcher *matcher)
+{
+    EMIT(program,
+         BPF_LDX_MEM(BPF_B, BPF_REG_1, BPF_REG_10, BF_PROG_CTX_OFF(ipv6_eh)));
+
+    return bf_cmp_bitfield(program, matcher,
+                           *(uint8_t *)bf_matcher_payload(matcher), BPF_REG_1);
+}
+
 static int _bf_matcher_pkt_generate_ip4_dscp(struct bf_codegen *program,
                                              const struct bf_matcher *matcher,
                                              const struct bf_matcher_meta *meta)
@@ -398,6 +418,8 @@ int bf_packet_gen_inline_matcher(struct bf_codegen *program,
         return _bf_matcher_pkt_generate_tcp_flags(program, matcher, meta);
     case BF_MATCHER_IP6_DSCP:
         return _bf_matcher_pkt_generate_ip6_dscp(program, matcher, meta);
+    case BF_MATCHER_IP6_EXTHDR:
+        return _bf_matcher_pkt_generate_ip6_exthdr(program, matcher);
     case BF_MATCHER_SET:
         return _bf_matcher_pkt_generate_set(program, matcher);
     default:
