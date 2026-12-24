@@ -28,6 +28,12 @@ ip netns exec ${NETNS_NAME} ip link set ${IFACE_NS} up
 
 ping -c 1 -W 0.5 ${IFACE_NS_IP_ADDR}
 
+# An interface name can contain underscores
+${FROM_NS} ${BFCLI} ruleset set --from-str "chain c BF_HOOK_XDP{ifindex=${IFACE_IDX}} ACCEPT rule meta.iface eq ${IFACE_NS} icmp.type eq echo-request counter DROP"
+(! ping -c 1 -W 0.5 ${IFACE_NS_IP_ADDR})
+test "$(get_counter c 0)" = "1"
+${FROM_NS} ${BFCLI} ruleset flush
+
 for hook in BF_HOOK_XDP BF_HOOK_TC_INGRESS; do
     # Rule 0 uses the low 16 bits of the index only: it must not match
     ${FROM_NS} ${BFCLI} ruleset set --from-str "chain c ${hook}{ifindex=${IFACE_IDX}} ACCEPT rule meta.iface eq $((IFACE_IDX & 0xffff)) icmp.type eq echo-request counter DROP rule meta.iface eq ${IFACE_IDX} icmp.type eq echo-request counter DROP"

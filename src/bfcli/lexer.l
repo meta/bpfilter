@@ -134,7 +134,7 @@ every           { BEGIN(STATE_LOG_EVERY); return EVERY; }
 meta\.iface  { BEGIN(STATE_MATCHER_META_IFACE); yylval.sval = strdup(yytext); return MATCHER_TYPE; }
 <STATE_MATCHER_META_IFACE>{
     (eq) { yylval.sval = strdup(yytext); return MATCHER_OP; }
-    {int}|[0-9a-zA-Z-]+ {
+    {int}|[0-9a-zA-Z_-]+ {
         BEGIN(INITIAL);
         yylval.sval = strdup(yytext);
         return RAW_PAYLOAD;
