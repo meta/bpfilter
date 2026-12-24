@@ -21,6 +21,8 @@ chain nf_post_routing BF_HOOK_NF_POST_ROUTING ACCEPT
     rule
         meta.iface eq lo
         meta.iface eq 1
+        meta.oif eq lo
+        meta.oif eq 1
         counter
         ACCEPT
     rule

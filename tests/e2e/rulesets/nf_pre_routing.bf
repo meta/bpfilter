@@ -21,6 +21,8 @@ chain nf_pre_routing BF_HOOK_NF_PRE_ROUTING ACCEPT
     rule
         meta.iface eq lo
         meta.iface eq 1
+        meta.iif eq lo
+        meta.iif eq 1
         counter
         ACCEPT
     rule

@@ -1,0 +1,2 @@
+chain test BF_HOOK_XDP ACCEPT
+rule meta.iif eq eth0 DROP

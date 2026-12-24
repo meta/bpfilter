@@ -23,6 +23,8 @@ chain tc_egress BF_HOOK_TC_EGRESS ACCEPT
     rule
         meta.iface eq lo
         meta.iface eq 1
+        meta.oif eq lo
+        meta.oif eq 1
         counter
         ACCEPT
     rule

@@ -34,11 +34,21 @@ Meta
       - Operator
       - Payload
       - Notes
+    * - Input interface
+      - ``meta.iif``
+      - ``eq``
+      - ``$INTERFACE``
+      - Interface the packet is received on. ``$INTERFACE`` must be an interface name (e.g., "eth0", "wlan0") or a decimal interface index (e.g., "1", "2"). Supported by ``BF_HOOK_XDP``, ``BF_HOOK_TC_INGRESS``, ``BF_HOOK_CGROUP_SKB_INGRESS``, ``BF_HOOK_NF_PRE_ROUTING``, ``BF_HOOK_NF_LOCAL_IN``, and ``BF_HOOK_NF_FORWARD``.
+    * - Output interface
+      - ``meta.oif``
+      - ``eq``
+      - ``$INTERFACE``
+      - Interface the packet is sent on. ``$INTERFACE`` is defined as for ``meta.iif``. Supported by ``BF_HOOK_TC_EGRESS``, ``BF_HOOK_CGROUP_SKB_EGRESS``, ``BF_HOOK_NF_FORWARD``, ``BF_HOOK_NF_LOCAL_OUT``, and ``BF_HOOK_NF_POST_ROUTING``.
     * - Interface
       - ``meta.iface``
       - ``eq``
       - ``$INTERFACE``
-      - For chains attached to an ingress hook, ``$INTERFACE`` is the input interface, for chains attached to an egress hook, ``$INTERFACE`` is the output interface. ``$INTERFACE`` must be an interface name (e.g., "eth0", "wlan0") or a decimal interface index (e.g., "1", "2").
+      - Deprecated, use ``meta.iif`` or ``meta.oif`` instead: ``bfcli`` prints a warning when a rule uses it. Matches the input interface on the hooks supporting ``meta.iif``, and the output interface on the other hooks. ``$INTERFACE`` is defined as for ``meta.iif``.
     * - L3 protocol
       - ``meta.l3_proto``
       - ``eq``

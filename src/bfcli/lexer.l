@@ -131,7 +131,7 @@ every           { BEGIN(STATE_LOG_EVERY); return EVERY; }
 }
 
     /* Matcher types */
-meta\.iface  { BEGIN(STATE_MATCHER_META_IFACE); yylval.sval = strdup(yytext); return MATCHER_TYPE; }
+meta\.(iface|iif|oif)  { BEGIN(STATE_MATCHER_META_IFACE); yylval.sval = strdup(yytext); return MATCHER_TYPE; }
 <STATE_MATCHER_META_IFACE>{
     (eq) { yylval.sval = strdup(yytext); return MATCHER_OP; }
     {int}|[0-9a-zA-Z_-]+ {

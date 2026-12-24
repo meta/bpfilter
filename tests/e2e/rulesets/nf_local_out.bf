@@ -21,6 +21,8 @@ chain nf_local_out BF_HOOK_NF_LOCAL_OUT ACCEPT
     rule
         meta.iface eq lo
         meta.iface eq 1
+        meta.oif eq lo
+        meta.oif eq 1
         counter
         ACCEPT
     rule

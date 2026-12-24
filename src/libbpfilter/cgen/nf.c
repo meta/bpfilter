@@ -10,7 +10,6 @@
 #include <linux/if_ether.h>
 #include <linux/netfilter.h>
 
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/socket.h>
@@ -25,6 +24,7 @@
 #include "cgen/codegen.h"
 #include "cgen/jmp.h"
 #include "cgen/matcher/cmp.h"
+#include "cgen/matcher/meta.h"
 #include "cgen/packet.h"
 #include "cgen/stub.h"
 #include "cgen/swich.h"
@@ -36,10 +36,35 @@
 // Forward definition to avoid headers clusterfuck.
 uint16_t htons(uint16_t hostshort);
 
-static inline bool _bf_nf_hook_is_ingress(enum bf_hook hook)
+/**
+ * @brief Copy the index of a `nf_hook_state` device into the runtime context.
+ *
+ * `BPF_REG_2` must contain the `nf_hook_state` pointer. `BPF_REG_3` and
+ * `BPF_REG_4` are clobbered.
+ *
+ * @param program Program to generate bytecode for. Can't be NULL.
+ * @param field `nf_hook_state` field pointing to the device: `in` or `out`.
+ * @param ctx_off Offset of the interface index in the runtime context.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+static int _bf_nf_gen_inline_store_ifindex(struct bf_codegen *program,
+                                           const char *field, int ctx_off)
 {
-    return hook == BF_HOOK_NF_PRE_ROUTING || hook == BF_HOOK_NF_LOCAL_IN ||
-           hook == BF_HOOK_NF_FORWARD;
+    int offset;
+
+    assert(program);
+    assert(field);
+
+    if ((offset = bf_btf_get_field_off("nf_hook_state", field)) < 0)
+        return offset;
+    EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_3, BPF_REG_2, offset));
+
+    if ((offset = bf_btf_get_field_off("net_device", "ifindex")) < 0)
+        return offset;
+    EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_4, BPF_REG_3, offset));
+    EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_4, ctx_off));
+
+    return 0;
 }
 
 static int _bf_nf_gen_inline_prologue(struct bf_codegen *program)
@@ -49,25 +74,23 @@ static int _bf_nf_gen_inline_prologue(struct bf_codegen *program)
 
     assert(program);
 
-    // Copy the ifindex from to bpf_nf_ctx.state.{in,out}.ifindex the runtime context
+    /* Copy bpf_nf_ctx.state.{in,out}.ifindex to the runtime context. A
+     * forwarded packet has both an input and an output interface. */
     if ((offset = bf_btf_get_field_off("bpf_nf_ctx", "state")) < 0)
         return offset;
     EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_2, BPF_REG_1, offset));
-    if (_bf_nf_hook_is_ingress(program->runtime.chain->hook)) {
-        if ((offset = bf_btf_get_field_off("nf_hook_state", "in")) < 0)
-            return offset;
-        EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_3, BPF_REG_2, offset));
-    } else {
-        if ((offset = bf_btf_get_field_off("nf_hook_state", "out")) < 0)
-            return offset;
-        EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_3, BPF_REG_2, offset));
+    if (bf_matcher_meta_hook_has_iif(program->runtime.chain->hook)) {
+        r = _bf_nf_gen_inline_store_ifindex(program, "in",
+                                            BF_PROG_CTX_OFF(iifindex));
+        if (r)
+            return r;
     }
-
-    if ((offset = bf_btf_get_field_off("net_device", "ifindex")) < 0)
-        return offset;
-    EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_4, BPF_REG_3, offset));
-    EMIT(program,
-         BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_4, BF_PROG_CTX_OFF(ifindex)));
+    if (bf_matcher_meta_hook_has_oif(program->runtime.chain->hook)) {
+        r = _bf_nf_gen_inline_store_ifindex(program, "out",
+                                            BF_PROG_CTX_OFF(oifindex));
+        if (r)
+            return r;
+    }
 
     /* BPF_PROG_TYPE_NETFILTER doesn't provide access to the Ethernet header,
      * so we can't parse it and discover the L3 protocol ID.

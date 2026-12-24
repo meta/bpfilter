@@ -21,6 +21,10 @@ chain nf_forward BF_HOOK_NF_FORWARD ACCEPT
     rule
         meta.iface eq lo
         meta.iface eq 1
+        meta.iif eq lo
+        meta.iif eq 1
+        meta.oif eq lo
+        meta.oif eq 1
         counter
         ACCEPT
     rule

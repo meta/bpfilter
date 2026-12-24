@@ -46,7 +46,7 @@ static int _bf_xdp_gen_inline_prologue(struct bf_codegen *program)
     EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_1,
                               offsetof(struct xdp_md, ingress_ifindex)));
     EMIT(program,
-         BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2, BF_PROG_CTX_OFF(ifindex)));
+         BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2, BF_PROG_CTX_OFF(iifindex)));
 
     r = bf_stub_make_ctx_xdp_dynptr(program, BPF_REG_1);
     if (r)

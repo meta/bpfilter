@@ -10,6 +10,7 @@
 #include <linux/if_ether.h>
 #include <linux/in.h> // NOLINT
 
+#include <assert.h>
 #include <endian.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -17,6 +18,8 @@
 #include <stdint.h>
 
 #include <bpfilter/elfstub.h>
+#include <bpfilter/helper.h>
+#include <bpfilter/hook.h>
 #include <bpfilter/logger.h>
 #include <bpfilter/matcher.h>
 
@@ -27,13 +30,48 @@
 #include "cgen/stub.h"
 #include "filter.h"
 
-/** @todo Add support for input and output interface filtering based on the
- * program's hook. */
+static bool _bf_matcher_meta_hook_supports(enum bf_matcher_type type,
+                                           enum bf_hook hook)
+{
+    const struct bf_matcher_meta *meta = bf_matcher_get_meta(type);
+
+    assert(meta);
+
+    return !(meta->unsupported_hooks & BF_FLAG(hook));
+}
+
+bool bf_matcher_meta_hook_has_iif(enum bf_hook hook)
+{
+    return _bf_matcher_meta_hook_supports(BF_MATCHER_META_IIF, hook);
+}
+
+bool bf_matcher_meta_hook_has_oif(enum bf_hook hook)
+{
+    return _bf_matcher_meta_hook_supports(BF_MATCHER_META_OIF, hook);
+}
+
 static int _bf_matcher_generate_meta_iface(struct bf_codegen *program,
                                            const struct bf_matcher *matcher)
 {
-    EMIT(program,
-         BPF_LDX_MEM(BPF_W, BPF_REG_1, BPF_REG_10, BF_PROG_CTX_OFF(ifindex)));
+    int ctx_off;
+
+    switch (bf_matcher_get_type(matcher)) {
+    case BF_MATCHER_META_IIF:
+        ctx_off = BF_PROG_CTX_OFF(iifindex);
+        break;
+    case BF_MATCHER_META_OIF:
+        ctx_off = BF_PROG_CTX_OFF(oifindex);
+        break;
+    default:
+        /* meta.iface is deprecated: it matches the input interface on the
+         * hooks providing one, and the output interface on the other hooks. */
+        ctx_off = bf_matcher_meta_hook_has_iif(program->runtime.chain->hook) ?
+                      BF_PROG_CTX_OFF(iifindex) :
+                      BF_PROG_CTX_OFF(oifindex);
+        break;
+    }
+
+    EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_1, BPF_REG_10, ctx_off));
     EMIT_FIXUP_JMP_NEXT_RULE(
         program, BPF_JMP_IMM(bf_cmp_get_jmp_ins(matcher), BPF_REG_1,
                              *(uint32_t *)bf_matcher_payload(matcher), 0));
@@ -136,6 +174,8 @@ int bf_matcher_generate_meta(struct bf_codegen *program,
 {
     switch (bf_matcher_get_type(matcher)) {
     case BF_MATCHER_META_IFACE:
+    case BF_MATCHER_META_IIF:
+    case BF_MATCHER_META_OIF:
         return _bf_matcher_generate_meta_iface(program, matcher);
     case BF_MATCHER_META_L3_PROTO: {
         uint16_t be_val = htobe16(*(uint16_t *)bf_matcher_payload(matcher));

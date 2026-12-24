@@ -196,6 +196,13 @@ static int _bf_parse_iface(enum bf_matcher_type type, enum bf_matcher_op op,
 
     int r;
 
+    if (type == BF_MATCHER_META_IFACE) {
+        bf_warn("%s is deprecated, use %s or %s instead",
+                bf_matcher_type_to_str(type),
+                bf_matcher_type_to_str(BF_MATCHER_META_IIF),
+                bf_matcher_type_to_str(BF_MATCHER_META_OIF));
+    }
+
     r = bf_if_index_from_str(raw_payload, (uint32_t *)payload);
     if (r) {
         return bf_err_r(
@@ -885,11 +892,41 @@ static_assert(offsetof(struct tcphdr, dest) == offsetof(struct udphdr, dest),
 #define _BF_HOOKS_CGROUP_SOCK_ADDR_ALL                                         \
     _BF_HOOKS_CGROUP_SOCK_ADDR_IP4, _BF_HOOKS_CGROUP_SOCK_ADDR_IP6
 
+// Hooks a packet has no input interface on, or no output interface on.
+#define _BF_HOOKS_NO_IIF                                                       \
+    BF_HOOK_CGROUP_SKB_EGRESS, BF_HOOK_NF_LOCAL_OUT, BF_HOOK_NF_POST_ROUTING,  \
+        BF_HOOK_TC_EGRESS
+#define _BF_HOOKS_NO_OIF                                                       \
+    BF_HOOK_XDP, BF_HOOK_TC_INGRESS, BF_HOOK_NF_PRE_ROUTING,                   \
+        BF_HOOK_NF_LOCAL_IN, BF_HOOK_CGROUP_SKB_INGRESS
+
 static struct bf_matcher_meta _bf_matcher_metas[_BF_MATCHER_TYPE_MAX] = {
     [BF_MATCHER_META_IFACE] =
         {
             .layer = BF_MATCHER_NO_LAYER,
             .unsupported_hooks = BF_FLAGS(_BF_HOOKS_CGROUP_SOCK_ADDR_ALL),
+            .ops =
+                {
+                    BF_MATCHER_OPS(BF_MATCHER_EQ, sizeof(uint32_t),
+                                   _bf_parse_iface, _bf_print_iface),
+                },
+        },
+    [BF_MATCHER_META_IIF] =
+        {
+            .layer = BF_MATCHER_NO_LAYER,
+            .unsupported_hooks =
+                BF_FLAGS(_BF_HOOKS_NO_IIF, _BF_HOOKS_CGROUP_SOCK_ADDR_ALL),
+            .ops =
+                {
+                    BF_MATCHER_OPS(BF_MATCHER_EQ, sizeof(uint32_t),
+                                   _bf_parse_iface, _bf_print_iface),
+                },
+        },
+    [BF_MATCHER_META_OIF] =
+        {
+            .layer = BF_MATCHER_NO_LAYER,
+            .unsupported_hooks =
+                BF_FLAGS(_BF_HOOKS_NO_OIF, _BF_HOOKS_CGROUP_SOCK_ADDR_ALL),
             .ops =
                 {
                     BF_MATCHER_OPS(BF_MATCHER_EQ, sizeof(uint32_t),
@@ -1826,6 +1863,8 @@ static const char *_bf_matcher_type_strs[] = {
     [BF_MATCHER_ICMPV6_CODE] = "icmpv6.code",
     [BF_MATCHER_SET] = "<set>",
     [BF_MATCHER_META_PID] = "meta.pid",
+    [BF_MATCHER_META_IIF] = "meta.iif",
+    [BF_MATCHER_META_OIF] = "meta.oif",
 };
 
 static_assert_enum_mapping(_bf_matcher_type_strs, _BF_MATCHER_TYPE_MAX);

@@ -166,9 +166,13 @@ struct bf_runtime
      * possible IPv6 jumbograms or BIG TCP packets. */
     __u32 ip_payload_end;
 
-    /** On ingress, index of the input interface. On egress, index of the
-     * output interface. */
-    __u32 bf_aligned(8) ifindex;
+    /** Index of the input interface. Only set by the hooks supporting
+     * `BF_MATCHER_META_IIF`. */
+    __u32 bf_aligned(8) iifindex;
+
+    /** Index of the output interface. Only set by the hooks supporting
+     * `BF_MATCHER_META_OIF`. */
+    __u32 oifindex;
 
     /** Pointer to the L2 protocol header (in a dynamic pointer slice). */
     void *l2_hdr;

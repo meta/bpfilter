@@ -8,6 +8,7 @@
 #include <bpfilter/flavor.h>
 #include <bpfilter/helper.h>
 #include <bpfilter/hook.h>
+#include <bpfilter/if.h>
 #include <bpfilter/matcher.h>
 #include <bpfilter/set.h>
 
@@ -949,6 +950,91 @@ static void meta_iface_invalid(void **state)
     assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_IFACE,
                                        BF_MATCHER_EQ, "invalid_iface_name",
                                        false));
+}
+
+static void meta_iif_oif(void **state)
+{
+    static const enum bf_hook iif_hooks[] = {
+        BF_HOOK_XDP,         BF_HOOK_TC_INGRESS, BF_HOOK_NF_PRE_ROUTING,
+        BF_HOOK_NF_LOCAL_IN, BF_HOOK_NF_FORWARD, BF_HOOK_CGROUP_SKB_INGRESS,
+    };
+    static const enum bf_hook oif_hooks[] = {
+        BF_HOOK_NF_FORWARD,   BF_HOOK_CGROUP_SKB_EGRESS,
+        BF_HOOK_NF_LOCAL_OUT, BF_HOOK_NF_POST_ROUTING,
+        BF_HOOK_TC_EGRESS,
+    };
+    const struct bf_matcher_meta *iif_meta;
+    const struct bf_matcher_meta *oif_meta;
+    uint32_t iif_supported = 0;
+    uint32_t oif_supported = 0;
+    enum bf_matcher_type type;
+    prefix_t prefix = {};
+
+    (void)state;
+
+    assert_string_equal(bf_matcher_type_to_str(BF_MATCHER_META_IIF),
+                        "meta.iif");
+    assert_string_equal(bf_matcher_type_to_str(BF_MATCHER_META_OIF),
+                        "meta.oif");
+    assert_ok(bf_matcher_type_from_str("meta.iif", &type));
+    assert_int_equal(type, BF_MATCHER_META_IIF);
+    assert_ok(bf_matcher_type_from_str("meta.oif", &type));
+    assert_int_equal(type, BF_MATCHER_META_OIF);
+
+    // Same payload as meta.iface: an interface name or index
+    for (type = BF_MATCHER_META_IIF; type <= BF_MATCHER_META_OIF; ++type) {
+        _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+        const struct bf_matcher_ops *ops;
+
+        assert_ok(
+            bf_matcher_new_from_raw(&matcher, type, BF_MATCHER_EQ, "42", true));
+        assert_int_equal(bf_matcher_get_type(matcher), type);
+        assert_int_equal(*(uint32_t *)bf_matcher_payload(matcher), 42);
+        assert_true(bf_matcher_get_negate(matcher));
+        bf_matcher_dump(matcher, &prefix);
+
+        ops = bf_matcher_get_ops(type, BF_MATCHER_EQ);
+        assert_non_null(ops);
+        assert_non_null(ops->print);
+        ops->print(bf_matcher_payload(matcher));
+        bf_matcher_free(&matcher);
+
+        assert_ok(bf_matcher_new_from_raw(&matcher, type, BF_MATCHER_EQ, "lo",
+                                          false));
+        assert_int_equal(*(uint32_t *)bf_matcher_payload(matcher),
+                         bf_if_index_from_name("lo"));
+        bf_matcher_free(&matcher);
+
+        assert_err(
+            bf_matcher_new_from_raw(&matcher, type, BF_MATCHER_EQ, "0", false));
+        assert_err(bf_matcher_new_from_raw(&matcher, type, BF_MATCHER_EQ, "-1",
+                                           false));
+        assert_err(bf_matcher_new_from_raw(&matcher, type, BF_MATCHER_EQ,
+                                           "invalid_iface_name", false));
+        assert_null(bf_matcher_get_ops(type, BF_MATCHER_IN));
+        assert_null(bf_matcher_get_ops(type, BF_MATCHER_RANGE));
+    }
+
+    /* meta.iif is only supported where a packet has an input interface,
+     * meta.oif where it has an output interface. */
+    for (size_t i = 0; i < ARRAY_SIZE(iif_hooks); ++i)
+        iif_supported |= BF_FLAG(iif_hooks[i]);
+    for (size_t i = 0; i < ARRAY_SIZE(oif_hooks); ++i)
+        oif_supported |= BF_FLAG(oif_hooks[i]);
+
+    iif_meta = bf_matcher_get_meta(BF_MATCHER_META_IIF);
+    oif_meta = bf_matcher_get_meta(BF_MATCHER_META_OIF);
+    assert_non_null(iif_meta);
+    assert_non_null(oif_meta);
+    assert_int_equal(iif_meta->unsupported_hooks,
+                     BF_FLAGS_MASK(_BF_HOOK_MAX) & ~iif_supported);
+    assert_int_equal(oif_meta->unsupported_hooks,
+                     BF_FLAGS_MASK(_BF_HOOK_MAX) & ~oif_supported);
+
+    // Together, they cover every hook meta.iface supports
+    assert_int_equal(
+        iif_meta->unsupported_hooks & oif_meta->unsupported_hooks,
+        bf_matcher_get_meta(BF_MATCHER_META_IFACE)->unsupported_hooks);
 }
 
 static void meta_l3_proto(void **state)
@@ -2381,6 +2467,7 @@ int main(void)
         cmocka_unit_test(get_ops),
         cmocka_unit_test(meta_iface),
         cmocka_unit_test(meta_iface_invalid),
+        cmocka_unit_test(meta_iif_oif),
         cmocka_unit_test(meta_l3_proto),
         cmocka_unit_test(meta_probability),
         cmocka_unit_test(meta_probability_invalid),
