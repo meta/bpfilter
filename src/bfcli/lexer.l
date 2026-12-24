@@ -70,8 +70,10 @@ BF_HOOK_[A-Z0-9_]+ { BEGIN(STATE_HOOK_OPTS); yylval.sval = strdup(yytext); retur
         return RAW_HOOKOPT;
     }
 }
-    /* Verdicts */
-(ACCEPT|DROP|CONTINUE|NEXT)   { yylval.sval = strdup(yytext); return VERDICT; }
+    /* Verdicts. A verdict ends a chain header or a rule, so leave any start
+     * condition that is still active: hook options are optional, and a named
+     * set reference has no closing token. */
+(ACCEPT|DROP|CONTINUE|NEXT)   { BEGIN(INITIAL); yylval.sval = strdup(yytext); return VERDICT; }
 REDIRECT                 { BEGIN(STATE_REDIRECT_IFACE); return REDIRECT_TOKEN; }
 <STATE_REDIRECT_IFACE>{
     {int}|[0-9a-zA-Z_-]+ {

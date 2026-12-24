@@ -74,3 +74,11 @@ ${BFCLI} ruleset set --dry-run --from-str "chain xdp BF_HOOK_XDP ACCEPT
     set myset (ip4.saddr) in { 192.168.1.1 }
     rule (ip4.daddr) in my_set
 ")
+
+# A named set reference must not leave the lexer in the set state, where 'in'
+# is an operator: the next chain can be called 'in'.
+${BFCLI} ruleset set --dry-run --from-str "chain first BF_HOOK_XDP ACCEPT
+    set myset (ip4.saddr) in { 192.168.1.1 }
+    rule (ip4.saddr) in myset ACCEPT
+    chain in BF_HOOK_XDP ACCEPT
+    rule DROP"
