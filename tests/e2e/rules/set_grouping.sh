@@ -14,7 +14,7 @@ ${FROM_NS} ${BFCLI} chain set --from-str "chain merged BF_HOOK_XDP ACCEPT
     set b (ip4.saddr) in { 192.0.2.2 }
     rule (ip4.saddr) in a counter DROP
     rule (ip4.saddr) in b counter DROP"
-count=$(${FROM_NS} find ${WORKDIR}/bpf/bpfilter/merged/ -name 'bf_set_*' | wc -l)
+count=$(chain_map_ids merged bf_set_ | wc -l)
 [ "${count}" -eq 1 ] || { echo "ERROR: expected 1 map for merged group, got ${count}"; exit 1; }
 
 # Distinct key formats remain in separate maps.
@@ -23,7 +23,7 @@ ${FROM_NS} ${BFCLI} chain set --from-str "chain split BF_HOOK_XDP ACCEPT
     set b (ip4.daddr) in { 192.0.2.2 }
     rule (ip4.saddr) in a counter DROP
     rule (ip4.daddr) in b counter DROP"
-count=$(${FROM_NS} find ${WORKDIR}/bpf/bpfilter/split/ -name 'bf_set_*' | wc -l)
+count=$(chain_map_ids split bf_set_ | wc -l)
 [ "${count}" -eq 2 ] || { echo "ERROR: expected 2 maps for split groups, got ${count}"; exit 1; }
 
 # Isolation test: the host's address lives in set b only.
@@ -66,10 +66,10 @@ ${FROM_NS} ${BFCLI} chain set --from-str "chain multibyte BF_HOOK_XDP{ifindex=${
     rule (ip4.saddr) in s0 counter DROP
     rule (ip4.saddr) in s8 counter DROP"
 (! ping -c 1 -W 1 ${NS_IP_ADDR}) || { echo "ERROR: ping should have been dropped via s8 (bit 8)"; exit 1; }
-count=$(${FROM_NS} find ${WORKDIR}/bpf/bpfilter/multibyte/ -name 'bf_set_*' | wc -l)
+count=$(chain_map_ids multibyte bf_set_ | wc -l)
 [ "${count}" -eq 1 ] || { echo "ERROR: expected 1 map for 9 same-key sets, got ${count}"; exit 1; }
-miss=$(${FROM_NS} bpftool map dump pinned ${WORKDIR}/bpf/bpfilter/multibyte/bf_cmap | jq '.[0].values | map(.value.count) | add')
+miss=$(get_counter multibyte 0)
 [ "${miss}" = "0" ] || { echo "ERROR: s0 rule (byte 0) should not match, got ${miss}"; exit 1; }
-hit=$(${FROM_NS} bpftool map dump pinned ${WORKDIR}/bpf/bpfilter/multibyte/bf_cmap | jq '.[1].values | map(.value.count) | add')
+hit=$(get_counter multibyte 1)
 [ "${hit}" -ge 1 ] || { echo "ERROR: s8 rule (byte 1) should match at least once, got ${hit}"; exit 1; }
 ${FROM_NS} ${BFCLI} chain flush --name multibyte

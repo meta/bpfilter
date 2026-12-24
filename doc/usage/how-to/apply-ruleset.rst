@@ -10,7 +10,7 @@ Write your chains in a file, ``filters.bf`` for example. The chain below will bl
 
 .. code-block:: text
 
-    chain block_ping BF_HOOK_NF_LOCAL_OUT{priorities=101-102} ACCEPT
+    chain block_ping BF_HOOK_NF_LOCAL_OUT{priority=101} ACCEPT
         rule
             ip4.daddr eq 192.0.2.1
             ip4.proto eq icmp
@@ -18,7 +18,7 @@ Write your chains in a file, ``filters.bf`` for example. The chain below will bl
             counter
             DROP
 
-Replace the destination with the address you want to filter, and pick Netfilter priorities that are not used yet. Don't forget the hook options: a chain defined without them will be loaded, but it won't be attached, so it won't filter anything. The options supported by each hook are listed in :doc:`../reference/hooks`.
+Replace the destination with the address you want to filter, and pick a Netfilter priority that is not used yet. Don't forget the hook options: a chain defined without them will be loaded, but it won't be attached, so it won't filter anything. The options supported by each hook are listed in :doc:`../reference/hooks`.
 
 Validate and apply
 ------------------
@@ -42,7 +42,7 @@ Apply the ruleset, then print it:
 
     $ sudo bfcli ruleset set --from-file filters.bf
     $ sudo bfcli ruleset get
-    chain block_ping BF_HOOK_NF_LOCAL_OUT{priorities=101-102} ACCEPT
+    chain block_ping BF_HOOK_NF_LOCAL_OUT{priority=101} ACCEPT
         counters policy 0 packets 0 bytes; error 0 packets 0 bytes
         rule
             ip4.daddr eq 192.0.2.1

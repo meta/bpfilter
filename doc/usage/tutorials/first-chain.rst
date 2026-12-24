@@ -5,7 +5,7 @@ This tutorial will block ``ping`` requests sent to the local host: we will creat
 
 From here on, we assume bpfilter is :doc:`installed <../how-to/install>` on your system, and that you can use ``sudo``. If you built it locally, you will need to substitute the ``bfcli`` command with ``$BUILD_DIRECTORY/output/sbin/bfcli``.
 
-We will create a chain named ``tutorial_ping``, attached to Netfilter with the priorities ``101-102``. If you already use bpfilter on this machine, run ``sudo bfcli ruleset get`` first to check that this name and those priorities are not used by another chain.
+We will create a chain named ``tutorial_ping``, attached to Netfilter with the priority ``101``. If you already use bpfilter on this machine, run ``sudo bfcli ruleset get`` first to check that this name and this priority are not used by another chain.
 
 Can we ping now?
 ----------------
@@ -31,7 +31,7 @@ Use ``bfcli`` to create a filtering chain. A chain is a set of rules to filter p
 
 .. code-block:: text
 
-    chain tutorial_ping BF_HOOK_NF_LOCAL_OUT{priorities=101-102} ACCEPT
+    chain tutorial_ping BF_HOOK_NF_LOCAL_OUT{priority=101} ACCEPT
         rule
             ip4.daddr eq 127.0.0.1
             ip4.proto eq icmp
@@ -76,7 +76,7 @@ Now that our filtering rule is in place, pings to the local host should be block
 .. code-block:: shell
 
     $ sudo bfcli chain get --name tutorial_ping
-    chain tutorial_ping BF_HOOK_NF_LOCAL_OUT{priorities=101-102} ACCEPT
+    chain tutorial_ping BF_HOOK_NF_LOCAL_OUT{priority=101} ACCEPT
         counters policy 1 packets 90 bytes; error 0 packets 0 bytes
         rule
             ip4.daddr eq 127.0.0.1

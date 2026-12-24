@@ -9,7 +9,7 @@ Global options
 The following options apply to all ``bfcli`` commands and must be specified before the object and action arguments.
 
 - ``--bpffs-path BPFFS_PATH``: path to the BPF filesystem directory. Defaults to ``/sys/fs/bpf``. bpfilter pins BPF objects under a ``bpfilter`` subdirectory at this path.
-- ``--with-bpf-token``: associate a BPF token to every ``bpf()`` system call. Required when running in user namespaces. The token is created from the bpffs at ``--bpffs-path``. Only supported for kernel v6.9+.
+- ``--with-bpf-token``: associate a BPF token to every ``bpf()`` system call. Required when running in user namespaces. The token is created from the bpffs at ``--bpffs-path``. Only supported for kernel v6.9+. In a user namespace, a chain can be created, but not read, updated, or removed: bpfilter finds the program and the maps of a chain by ID, which requires ``CAP_SYS_ADMIN`` in the initial user namespace.
 - ``--verbose VERBOSE_FLAG``: enable verbose output. Can be specified multiple times. Supported values:
 
   - ``debug``: enable debug logs.
@@ -27,6 +27,8 @@ For the commands supporting it, ``--dry-run`` will parse the chains and check th
 ~~~~~~~~~~~~~~~
 
 Define a new ruleset: replace all the existing chains with the ruleset provided. Replacement is not atomic: the existing chains are removed before the new ones are loaded. If one of the new chains fails to load or attach, ``bfcli`` will remove all the chains, including the ones it already applied.
+
+If an existing chain can't be read, replacement fails before removing any chain. Remove or repair that chain, then retry the command.
 
 Chains with valid hook options defined are attached to their hook. Chains without hook options are only loaded into the kernel.
 
@@ -49,6 +51,10 @@ Chains with valid hook options defined are attached to their hook. Chains withou
 
 Print the ruleset: request all the chains and rules with counters values.
 
+If a chain can't be restored, ``bfcli`` prints a warning and omits that chain
+from the output. This can happen in a user namespace, where opening programs
+and maps by ID is not permitted.
+
 **Options**
   - ``--no-set-content``: omit set elements from the output. Sets are still printed with their name (if named) and key, but their content is replaced with the number of elements they contain. Useful when sets are large enough that printing every element makes the output unreadable.
 
@@ -67,7 +73,9 @@ Print the ruleset: request all the chains and rules with counters values.
 ``ruleset flush``
 ~~~~~~~~~~~~~~~~~
 
-Remove all the chains and rules. Once this command completes, bpfilter doesn't contain any filtering rules.
+Remove all the chains and rules. If a chain can't be restored, ``bfcli`` prints
+a warning and leaves that chain installed. Otherwise, once this command
+completes, bpfilter doesn't contain any filtering rules.
 
 **Examples**
 
@@ -127,9 +135,9 @@ Print a chain.
 .. code:: shell
 
     $ # Create a Netfilter chain and print it
-    $ sudo bfcli chain set --from-str "chain my_input_chain BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT"
+    $ sudo bfcli chain set --from-str "chain my_input_chain BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT"
     $ sudo bfcli chain get --name my_input_chain
-      chain my_input_chain BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT
+      chain my_input_chain BF_HOOK_NF_LOCAL_IN{priority=101} ACCEPT
           counters policy 1161 packets 149423 bytes; error 0 packets 0 bytes
 
     $ # Print a chain with a large set, eliding the set's content
@@ -276,7 +284,7 @@ If you want to modify the hook options, use ``bfcli chain set`` instead.
 ``chain update-set``
 ~~~~~~~~~~~~~~~~~~~~
 
-Atomically update the content of a named set in a chain using delta operations. This is more efficient than replacing the entire chain when you only need to modify set membership. Counters are preserved across the update.
+Atomically update the content of a named set in a chain using delta operations. This is more efficient than replacing the entire chain when you only need to modify set membership: only the BPF map of the updated set is created again, together with the sets sharing its key format if it's a hash set. The other sets, the counters, the log buffer, and the rate-limit state of ``log ... every`` are kept as they are.
 
 Sets can grow without limit through ``update-set``. To provision room upfront for a known number of elements, define the set with ``min-size`` (see :doc:`sets`).
 
