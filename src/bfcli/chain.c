@@ -262,58 +262,113 @@ int bfc_chain_flush(const struct bfc_opts *opts)
 
 int bfc_chain_update_set(const struct bfc_opts *opts)
 {
-    _free_bf_set_ struct bf_set *to_add = NULL;
-    _free_bf_set_ struct bf_set *to_remove = NULL;
     _free_bf_chain_ struct bf_chain *chain = NULL;
     _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
-    const struct bf_set *dest_set = NULL;
-    int r;
+    struct bf_set **owned_add = NULL;   // freed on every path
+    struct bf_set **owned_remove = NULL; // freed on every path
+    const struct bf_set **to_add = NULL;
+    const struct bf_set **to_remove = NULL;
+    size_t count = bf_list_size(&opts->set_deltas);
+    size_t i = 0;
+    int r = 0;
 
-    if (bf_list_is_empty(&opts->set_add) && bf_list_is_empty(&opts->set_remove))
-        return bf_err_r(-EINVAL, "no elements to add or remove");
+    if (count == 0)
+        return bf_err_r(-EINVAL, "no set to update");
 
-    // Fetch dest_set to get key format
+    // Fetch the chain once: every set's key format comes from it.
     r = bf_chain_get(opts->name, &chain, &hookopts);
     if (r == -ENOENT)
         return bf_err_r(r, "chain '%s' not found", opts->name);
     if (r)
         return bf_err_r(r, "unknown error");
 
-    dest_set = bf_chain_get_set_by_name(chain, opts->set_name);
-    if (!dest_set)
-        return bf_err_r(-ENOENT, "set '%s' does not exist", opts->set_name);
-
-    r = bf_set_new(&to_add, opts->set_name, dest_set->key, dest_set->n_comps);
-    if (r)
-        return bf_err_r(r, "failed to create set");
-
-    bf_list_foreach (&opts->set_add, node) {
-        const char *raw_elem = bf_list_node_get_data(node);
-
-        r = bf_set_add_elem_raw(to_add, raw_elem);
-        if (r)
-            return bf_err_r(r, "failed to parse set element '%s'", raw_elem);
+    owned_add = calloc(count, sizeof(*owned_add));
+    owned_remove = calloc(count, sizeof(*owned_remove));
+    to_add = calloc(count, sizeof(*to_add));
+    to_remove = calloc(count, sizeof(*to_remove));
+    if (!owned_add || !owned_remove || !to_add || !to_remove) {
+        r = bf_err_r(-ENOMEM, "failed to allocate set deltas");
+        goto out;
     }
 
-    r = bf_set_new(&to_remove, opts->set_name, dest_set->key,
-                   dest_set->n_comps);
-    if (r)
-        return bf_err_r(r, "failed to create set");
+    bf_list_foreach (&opts->set_deltas, node) {
+        const struct bfc_set_delta *delta = bf_list_node_get_data(node);
+        const struct bf_set *dest_set;
 
-    bf_list_foreach (&opts->set_remove, node) {
-        const char *raw_elem = bf_list_node_get_data(node);
+        if (bf_list_is_empty(&delta->to_add) &&
+            bf_list_is_empty(&delta->to_remove)) {
+            r = bf_err_r(-EINVAL, "no elements to add or remove for set '%s'",
+                         delta->set_name);
+            goto out;
+        }
 
-        r = bf_set_add_elem_raw(to_remove, raw_elem);
-        if (r)
-            return bf_err_r(r, "failed to parse set element '%s'", raw_elem);
+        // dest_set only provides the key format of the set to update.
+        dest_set = bf_chain_get_set_by_name(chain, delta->set_name);
+        if (!dest_set) {
+            r = bf_err_r(-ENOENT, "set '%s' does not exist", delta->set_name);
+            goto out;
+        }
+
+        r = bf_set_new(&owned_add[i], delta->set_name, dest_set->key,
+                       dest_set->n_comps);
+        if (r) {
+            r = bf_err_r(r, "failed to create set");
+            goto out;
+        }
+
+        bf_list_foreach (&delta->to_add, elem_node) {
+            const char *raw_elem = bf_list_node_get_data(elem_node);
+
+            r = bf_set_add_elem_raw(owned_add[i], raw_elem);
+            if (r) {
+                r = bf_err_r(r, "failed to parse set element '%s'", raw_elem);
+                goto out;
+            }
+        }
+
+        r = bf_set_new(&owned_remove[i], delta->set_name, dest_set->key,
+                       dest_set->n_comps);
+        if (r) {
+            r = bf_err_r(r, "failed to create set");
+            goto out;
+        }
+
+        bf_list_foreach (&delta->to_remove, elem_node) {
+            const char *raw_elem = bf_list_node_get_data(elem_node);
+
+            r = bf_set_add_elem_raw(owned_remove[i], raw_elem);
+            if (r) {
+                r = bf_err_r(r, "failed to parse set element '%s'", raw_elem);
+                goto out;
+            }
+        }
+
+        to_add[i] = owned_add[i];
+        to_remove[i] = owned_remove[i];
+        ++i;
     }
 
-    r = bf_chain_update_set(opts->name, to_add, to_remove);
-    if (r)
-        return bf_err_r(r, "failed to update set '%s' in chain '%s'",
-                        opts->set_name, opts->name);
+    r = bf_chain_update_sets(opts->name, to_add, to_remove, count);
+    if (r) {
+        r = bf_err_r(r, "failed to update sets in chain '%s'", opts->name);
+        goto out;
+    }
 
-    bf_info("updated set '%s' in chain '%s'", opts->set_name, opts->name);
+    bf_list_foreach (&opts->set_deltas, node) {
+        const struct bfc_set_delta *delta = bf_list_node_get_data(node);
 
-    return 0;
+        bf_info("updated set '%s' in chain '%s'", delta->set_name, opts->name);
+    }
+
+out:
+    free(to_add);
+    free(to_remove);
+    for (size_t j = 0; j < count; ++j) {
+        bf_set_free(&owned_add[j]);
+        bf_set_free(&owned_remove[j]);
+    }
+    free(owned_add);
+    free(owned_remove);
+
+    return r;
 }
