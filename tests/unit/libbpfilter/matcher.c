@@ -1037,6 +1037,75 @@ static void meta_probability(void **state)
     bf_matcher_dump(matcher, &prefix);
 }
 
+/**
+ * @brief Print a probability and check it against the expected string.
+ *
+ * The printed string is also parsed again, as bfcli would when a printed
+ * ruleset is loaded: the payload must be unchanged.
+ */
+static void _assert_probability_print(struct bft_streams *streams,
+                                      enum bf_matcher_type type,
+                                      const char *raw, const char *expected)
+{
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    _free_bf_matcher_ struct bf_matcher *reparsed = NULL;
+    const struct bf_matcher_ops *ops;
+    size_t offset;
+
+    assert_ok(
+        bf_matcher_new_from_raw(&matcher, type, BF_MATCHER_EQ, raw, false));
+    ops = bf_matcher_get_ops(type, BF_MATCHER_EQ);
+    assert_non_null(ops);
+
+    bft_streams_flush(streams);
+    offset = streams->stdout_len;
+
+    ops->print(bf_matcher_payload(matcher));
+    bft_streams_flush(streams);
+    assert_string_equal(streams->stdout_buf + offset, expected);
+
+    assert_ok(bf_matcher_new_from_raw(&reparsed, type, BF_MATCHER_EQ, expected,
+                                      false));
+    assert_true(bft_matcher_equal(matcher, reparsed));
+}
+
+static void meta_probability_print(void **state)
+{
+    struct bft_streams *streams = *(struct bft_streams **)state;
+    static const enum bf_matcher_type types[] = {
+        BF_MATCHER_META_PROBABILITY,
+        BF_MATCHER_META_FLOW_PROBABILITY,
+    };
+
+    for (size_t i = 0; i < ARRAY_SIZE(types); ++i) {
+        _assert_probability_print(streams, types[i], "0%", "0%");
+        _assert_probability_print(streams, types[i], "50%", "50%");
+        _assert_probability_print(streams, types[i], "100%", "100%");
+        _assert_probability_print(streams, types[i], "50.0%", "50%");
+        _assert_probability_print(streams, types[i], "12.5%", "12.5%");
+        _assert_probability_print(streams, types[i], "33.33%", "33.33%");
+        _assert_probability_print(streams, types[i], "0.1%", "0.1%");
+
+        // More than 6 significant digits: must not be rounded
+        _assert_probability_print(streams, types[i], "12.345678%",
+                                  "12.345678%");
+        _assert_probability_print(streams, types[i], "99.99999%", "99.99999%");
+
+        // Small values: must not be printed in scientific notation
+        _assert_probability_print(streams, types[i], "0.0001%", "0.0001%");
+        _assert_probability_print(streams, types[i], "0.00001%", "0.00001%");
+        _assert_probability_print(streams, types[i], "0.0000001%",
+                                  "0.0000001%");
+
+        /* Smallest positive float (2^-149): needs 45 fractional digits, the
+         * precision can't be capped below that. */
+        _assert_probability_print(
+            streams, types[i],
+            "0.000000000000000000000000000000000000000000001%",
+            "0.000000000000000000000000000000000000000000001%");
+    }
+}
+
 static void meta_probability_invalid(void **state)
 {
     _free_bf_matcher_ struct bf_matcher *matcher = NULL;
@@ -2383,6 +2452,9 @@ int main(void)
         cmocka_unit_test(meta_iface_invalid),
         cmocka_unit_test(meta_l3_proto),
         cmocka_unit_test(meta_probability),
+        cmocka_unit_test_setup_teardown(meta_probability_print,
+                                        btf_setup_redirect_streams,
+                                        bft_teardown_redirect_streams),
         cmocka_unit_test(meta_probability_invalid),
         cmocka_unit_test(meta_probability_pack_unpack),
         cmocka_unit_test(meta_sport_dport),

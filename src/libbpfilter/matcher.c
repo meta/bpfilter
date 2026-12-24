@@ -21,7 +21,6 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
-#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -403,15 +402,34 @@ static int _bf_parse_probability(enum bf_matcher_type type,
     return -EINVAL;
 }
 
+/* The smallest positive float is 2^-149: 149 fractional digits are enough to
+ * print any float exactly. */
+#define _BF_PROBA_MAX_PRECISION 149
+
+// The 39 integer digits of FLT_MAX, the fractional digits, and "-.\0".
+#define _BF_PROBA_STR_LEN (39 + _BF_PROBA_MAX_PRECISION + 3)
+
 static void _bf_print_probability(const void *payload)
 {
+    char str[_BF_PROBA_STR_LEN];
+    float proba;
+
     assert(payload);
 
-    float proba = *(float *)payload;
-    if (proba == floorf(proba))
-        (void)fprintf(stdout, "%.0f%%", proba);
-    else
-        (void)fprintf(stdout, "%g%%", proba);
+    proba = *(float *)payload;
+
+    /* Print the shortest decimal value that _bf_parse_probability() converts
+     * back to the same float. "%g" doesn't: it rounds to 6 significant
+     * digits (99.99999% is printed as "100%") and switches to the scientific
+     * notation for small values (0.00001% is printed as "1e-05%"), which
+     * bfcli can't parse. */
+    for (int precision = 0; precision <= _BF_PROBA_MAX_PRECISION; ++precision) {
+        (void)snprintf(str, sizeof(str), "%.*f", precision, proba);
+        if ((float)strtod(str, NULL) == proba)
+            break;
+    }
+
+    (void)fprintf(stdout, "%s%%", str);
 }
 
 static int _bf_parse_mark(enum bf_matcher_type type, enum bf_matcher_op op,
