@@ -1096,6 +1096,13 @@ static void meta_probability_print(void **state)
         _assert_probability_print(streams, types[i], "0.00001%", "0.00001%");
         _assert_probability_print(streams, types[i], "0.0000001%",
                                   "0.0000001%");
+
+        /* Smallest positive float (2^-149): needs 45 fractional digits, the
+         * precision can't be capped below that. */
+        _assert_probability_print(
+            streams, types[i],
+            "0.000000000000000000000000000000000000000000001%",
+            "0.000000000000000000000000000000000000000000001%");
     }
 }
 
