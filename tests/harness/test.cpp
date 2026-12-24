@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cinttypes>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 
@@ -14,11 +15,14 @@
 #include "FileDescriptor.hpp"
 
 extern "C" {
+#include <net/if.h>
+
 #include <linux/bpf.h>
 #include <linux/if_ether.h>
 #include <linux/netfilter.h>
 
 #include <arpa/inet.h>
+#include <unistd.h>
 
 #include <bpfilter/bpf.h>
 #include <bpfilter/bpfilter.h>
@@ -93,8 +97,35 @@ static_assert(sizeof(nf_hook_state_ctx) == 48);
  *
  * @return The program's return value (verdict), or a negative errno value.
  */
-static int _bft_prog_run_once(int fd, enum bf_hook hook, const bft::Packet &pkt)
+static int _bft_prog_run_once(int fd, enum bf_hook hook, const bft::Packet &pkt,
+                              uint32_t ifindex = 0)
 {
+    if (ifindex != 0) {
+        switch (bf_hook_to_flavor(hook)) {
+        case BF_FLAVOR_XDP: {
+            struct xdp_md ctx = {};
+
+            ctx.data_end = static_cast<uint32_t>(pkt.len);
+            ctx.ingress_ifindex = ifindex;
+
+            return bf_bpf_prog_run(fd, pkt.data.data(), pkt.len, &ctx,
+                                   sizeof(ctx));
+        }
+        case BF_FLAVOR_TC:
+        case BF_FLAVOR_CGROUP_SKB: {
+            struct __sk_buff ctx = {};
+
+            ctx.ifindex = ifindex;
+
+            return bf_bpf_prog_run(fd, pkt.data.data(), pkt.len, &ctx,
+                                   sizeof(ctx));
+        }
+        default:
+            fail_msg("%s can't run a packet on a custom interface",
+                     bf_hook_to_str(hook));
+        }
+    }
+
     if (bf_hook_to_flavor(hook) == BF_FLAVOR_NF) {
         struct nf_hook_state_ctx ctx = {};
         uint16_t ethertype;
@@ -120,15 +151,44 @@ static int _bft_prog_run_once(int fd, enum bf_hook hook, const bft::Packet &pkt)
 }
 
 void bft_assert_prog_run(const char *chain_name, enum bf_hook hook,
-                         const bft::Packet &pkt, int expected)
+                         const bft::Packet &pkt, int expected, uint32_t ifindex)
 {
     _cleanup_close_ int fd = -1;
 
     fd = bf_chain_prog_fd(chain_name);
     assert_true(fd >= 0);
 
-    assert_int_equal(expected, _bft_prog_run_once(fd, hook, pkt));
+    assert_int_equal(expected, _bft_prog_run_once(fd, hook, pkt, ifindex));
 }
+
+namespace bft
+{
+
+Interface::Interface():
+    _name {"bft" + std::to_string(getpid())}
+{
+    const std::string del = "ip link delete " + _name + " 2>/dev/null";
+    const std::string add =
+        "ip link add " + _name + " type veth peer name " + _name + "p";
+
+    /* A failed cmocka assertion jumps out of the test without running the
+     * destructors: remove the interface a previous test could have left. */
+    (void)std::system(del.c_str());
+    assert_int_equal(0, std::system(add.c_str()));
+
+    _index = if_nametoindex(_name.c_str());
+    assert_int_not_equal(0, _index);
+}
+
+Interface::~Interface()
+{
+    const std::string cmd = "ip link delete " + _name;
+
+    // Deleting one end of a veth pair deletes the other end too.
+    (void)std::system(cmd.c_str());
+}
+
+} // namespace bft
 
 namespace
 {
