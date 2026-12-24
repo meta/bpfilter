@@ -27,6 +27,7 @@
 #include <bpfilter/counter.h>
 #include <bpfilter/helper.h>
 #include <bpfilter/hook.h>
+#include <bpfilter/if.h>
 #include <bpfilter/logger.h>
 #include <bpfilter/matcher.h>
 #include <bpfilter/rule.h>
@@ -98,9 +99,16 @@ void bfc_chain_dump(struct bf_chain *chain, struct bf_hookopts *hookopts,
     if (hookopts) {
         (void)fprintf(stdout, "{");
 
-        if (bf_hookopts_is_used(hookopts, BF_HOOKOPTS_IFINDEX)) {
-            (void)fprintf(stdout, "%sifindex=%d", need_comma ? "," : "",
-                          hookopts->ifindex);
+        if (bf_hookopts_has_ifindex(hookopts)) {
+            const char *ifname = bf_if_name_from_index(hookopts->ifindex);
+
+            if (ifname) {
+                (void)fprintf(stdout, "%siface=%s", need_comma ? "," : "",
+                              ifname);
+            } else {
+                (void)fprintf(stdout, "%siface=%d", need_comma ? "," : "",
+                              hookopts->ifindex);
+            }
             need_comma = true;
         }
 

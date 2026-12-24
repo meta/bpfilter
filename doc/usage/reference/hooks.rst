@@ -43,10 +43,10 @@ Hook options
      - Required by
      - Supported by
      - Notes
-   * - ``ifindex=$IFINDEX``
+   * - ``iface=$IFACE`` or ``ifindex=$IFINDEX``
      - ``BF_HOOK_XDP``, ``BF_HOOK_TC_INGRESS``, ``BF_HOOK_TC_EGRESS``
      - N/A
-     - Interface index to attach the program to.
+     - Interface to attach the program to: ``iface=`` accepts an interface name (e.g. ``eth0``) or index. ``ifindex=`` is deprecated, it only accepts an interface index: use ``iface=`` instead. Only one of ``iface=`` or ``ifindex=`` is allowed. ``bfcli`` prints this option as ``iface=``.
    * - ``cgpath=$CGROUP_PATH``
      - ``BF_HOOK_CGROUP_SKB_*``, ``BF_HOOK_CGROUP_SOCK_ADDR_*``
      - N/A
@@ -65,10 +65,10 @@ Example
 
 .. code-block:: text
 
-    chain xdp_filter BF_HOOK_XDP{ifindex=2} ACCEPT
+    chain xdp_filter BF_HOOK_XDP{iface=eth0} ACCEPT
     chain local_input BF_HOOK_NF_LOCAL_IN{priorities=101-102} ACCEPT
     chain workload_egress BF_HOOK_CGROUP_SKB_EGRESS{cgpath=/sys/fs/cgroup/my.slice} ACCEPT
 
-If your chain was loaded without hook options, you can provide them to ``bfcli chain attach`` using ``--option``, for example ``--option ifindex=2``.
+If your chain was loaded without hook options, you can provide them to ``bfcli chain attach`` using ``--option``, for example ``--option iface=eth0``.
 
 See :doc:`../explanation/hooks` to understand which packets each hook will see, and :doc:`bfcli` for the commands used to load and attach a chain.
