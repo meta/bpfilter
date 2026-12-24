@@ -179,12 +179,59 @@ static void empty_negated_set_header_guard(void **state)
     }
 }
 
+static void ip6_exthdr_mask_is_zeroed(void **state)
+{
+    _free_bf_chain_ struct bf_chain *chain = NULL;
+    _free_bf_handle_ struct bf_handle *handle = NULL;
+    _free_bf_codegen_ struct bf_codegen *program = NULL;
+    _free_bf_rule_ struct bf_rule *rule = NULL;
+    uint8_t exthdrs = 1 << BF_IPV6_EXTHDR_FRAG;
+    ssize_t zeroed = -1;
+    ssize_t loaded = -1;
+
+    (void)state;
+
+    assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
+                           NULL));
+    assert_ok(bf_rule_new(&rule));
+    rule->verdict = BF_VERDICT_DROP;
+    assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_IP6_EXTHDR, BF_MATCHER_ANY,
+                                  &exthdrs, sizeof(exthdrs), true));
+    assert_ok(bf_list_push(&chain->rules, (void **)&rule));
+    assert_ok(bf_handle_new(&handle, "test"));
+    assert_ok(bf_codegen_new(&program, chain, handle));
+    assert_ok(bf_codegen_generate(program));
+
+    /* Packets without extension header don't go through the IPv6 parser:
+     * the matcher would read an uninitialized stack byte if the mask wasn't
+     * zeroed before it is loaded. */
+    for (size_t i = 0; i < program->img.size; ++i) {
+        const struct bpf_insn *insn = bf_vector_get(&program->img, i);
+
+        if (insn->dst_reg == BPF_REG_10 &&
+            insn->code == (BPF_ST | BPF_MEM | BPF_B) &&
+            insn->off == BF_PROG_CTX_OFF(ipv6_eh) && insn->imm == 0 &&
+            zeroed < 0)
+            zeroed = (ssize_t)i;
+
+        if (insn->src_reg == BPF_REG_10 &&
+            insn->code == (BPF_LDX | BPF_MEM | BPF_B) &&
+            insn->off == BF_PROG_CTX_OFF(ipv6_eh) && loaded < 0)
+            loaded = (ssize_t)i;
+    }
+
+    assert_true(zeroed >= 0);
+    assert_true(loaded >= 0);
+    assert_true(zeroed < loaded);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(terminal_rule_reachability),
         cmocka_unit_test(meta_probability_sampling),
         cmocka_unit_test(empty_negated_set_header_guard),
+        cmocka_unit_test(ip6_exthdr_mask_is_zeroed),
     };
 
     return cmocka_run_group_tests(tests, bft_setup_ctx, bft_teardown_ctx);

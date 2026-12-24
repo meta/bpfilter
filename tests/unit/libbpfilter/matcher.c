@@ -1685,6 +1685,51 @@ static void ip6_exthdr(void **state)
     assert_null(bf_matcher_get_ops(BF_MATCHER_IP6_EXTHDR, BF_MATCHER_IN));
 }
 
+static void ip6_exthdr_print(void **state)
+{
+    struct bft_streams *streams = *(struct bft_streams **)state;
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    _free_bf_matcher_ struct bf_matcher *reparsed = NULL;
+    const struct bf_matcher_ops *ops;
+
+    assert_ok(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                      BF_MATCHER_ANY, "DST,Hop,dst,shim6",
+                                      false));
+
+    ops = bf_matcher_get_ops(BF_MATCHER_IP6_EXTHDR, BF_MATCHER_ANY);
+    assert_non_null(ops);
+    ops->print(bf_matcher_payload(matcher));
+    bft_streams_flush(streams);
+    assert_string_equal(streams->stdout_buf, "hop,dst,shim6");
+
+    // The printed payload must be accepted by the parser
+    assert_ok(bf_matcher_new_from_raw(&reparsed, BF_MATCHER_IP6_EXTHDR,
+                                      BF_MATCHER_ANY, streams->stdout_buf,
+                                      false));
+    assert_int_equal(*(uint8_t *)bf_matcher_payload(reparsed),
+                     *(uint8_t *)bf_matcher_payload(matcher));
+}
+
+static void ip6_exthdr_print_all(void **state)
+{
+    struct bft_streams *streams = *(struct bft_streams **)state;
+    _free_bf_matcher_ struct bf_matcher *reparsed = NULL;
+    const struct bf_matcher_ops *ops;
+    uint8_t exthdrs = 0xff;
+
+    ops = bf_matcher_get_ops(BF_MATCHER_IP6_EXTHDR, BF_MATCHER_ALL);
+    assert_non_null(ops);
+    ops->print(&exthdrs);
+    bft_streams_flush(streams);
+    assert_string_equal(streams->stdout_buf,
+                        "hop,routing,frag,ah,dst,mh,hip,shim6");
+
+    assert_ok(bf_matcher_new_from_raw(&reparsed, BF_MATCHER_IP6_EXTHDR,
+                                      BF_MATCHER_ALL, streams->stdout_buf,
+                                      false));
+    assert_int_equal(*(uint8_t *)bf_matcher_payload(reparsed), exthdrs);
+}
+
 static void ip6_exthdr_invalid(void **state)
 {
     _free_bf_matcher_ struct bf_matcher *matcher = NULL;
@@ -2503,6 +2548,12 @@ int main(void)
         cmocka_unit_test(icmpv6_code),
         cmocka_unit_test(ipv6_exthdr_to_str_to_enum),
         cmocka_unit_test(ip6_exthdr),
+        cmocka_unit_test_setup_teardown(ip6_exthdr_print,
+                                        btf_setup_redirect_streams,
+                                        bft_teardown_redirect_streams),
+        cmocka_unit_test_setup_teardown(ip6_exthdr_print_all,
+                                        btf_setup_redirect_streams,
+                                        bft_teardown_redirect_streams),
         cmocka_unit_test(ip6_exthdr_invalid),
         cmocka_unit_test(ip6_dscp),
         cmocka_unit_test(ip6_dscp_invalid),
