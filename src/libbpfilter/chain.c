@@ -247,6 +247,18 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
                             bf_hook_to_str(chain->hook));
         }
 
+        /* An empty list of extension headers can't be written in the rule
+         * language: the rule would match all or none of the IPv6 packets,
+         * and be printed without a payload. */
+        if (type == BF_MATCHER_IP6_EXTHDR &&
+            (bf_matcher_payload_len(matcher) != sizeof(uint8_t) ||
+             !*(const uint8_t *)bf_matcher_payload(matcher))) {
+            return bf_err_r(
+                -EINVAL,
+                "matcher %s in rule %u doesn't name any extension header",
+                bf_matcher_type_to_str(type), rule->index);
+        }
+
         if (type == BF_MATCHER_SET) {
             const struct bf_set *set =
                 bf_chain_get_set_for_matcher(chain, matcher);

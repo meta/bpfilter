@@ -73,6 +73,7 @@
 "ip6.snet"
 "ip6.dnet"
 "ip6.nexthdr"
+"ip6.exthdr"
 "ip6.dscp"
 
 # TCP matchers
@@ -129,6 +130,8 @@
 "ah"
 "dst"
 "mh"
+"hip"
+"shim6"
 
 # L3 protocols (ethertype)
 "ipv4"

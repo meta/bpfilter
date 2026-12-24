@@ -105,6 +105,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
     __u32 offset = ctx->l4_offset;
     __u32 payload_end = ctx->ip_payload_end;
     __be16 frag_offset = 0;
+    __u8 ipv6_eh = 0;
     int headers = 0;
     int ret = -1;
 
@@ -135,6 +136,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
 
         offset = end;
         payload_end = ctx->ip_payload_end;
+        ipv6_eh |= 1U << BF_IPV6_EXTHDR_HOP;
         ++headers;
     }
 
@@ -156,17 +158,31 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         __u32 len;
         __u32 end;
         __u8 last_byte;
+        __u8 exthdr;
 
         static_assert(sizeof(_ext) == 8, "IPv6 extension slice size");
 
         switch (next_hdr_type) {
         case IPPROTO_ROUTING:
+            exthdr = BF_IPV6_EXTHDR_ROUTING;
+            break;
         case IPPROTO_DSTOPTS:
+            exthdr = BF_IPV6_EXTHDR_DST;
+            break;
         case IPPROTO_FRAGMENT:
+            exthdr = BF_IPV6_EXTHDR_FRAG;
+            break;
         case IPPROTO_AH:
+            exthdr = BF_IPV6_EXTHDR_AH;
+            break;
         case IPPROTO_MH:
+            exthdr = BF_IPV6_EXTHDR_MH;
+            break;
         case BF_IPPROTO_HIP:
+            exthdr = BF_IPV6_EXTHDR_HIP;
+            break;
         case BF_IPPROTO_SHIM6:
+            exthdr = BF_IPV6_EXTHDR_SHIM6;
             break;
         default:
             ret = next_hdr_type;
@@ -203,6 +219,9 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
              !bpf_dynptr_slice(&ctx->dynptr, end - 1, &last_byte,
                                sizeof(last_byte))))
             return -1;
+
+        // Only record the headers the packet carries in full.
+        ipv6_eh |= 1U << exthdr;
 
         // RFC 5533 section 5.2 fixes the Shim6 payload header at eight bytes.
         if (next_hdr_type == BF_IPPROTO_SHIM6 &&
@@ -246,5 +265,6 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
 
 out:
     ctx->l4_offset = offset;
+    ctx->ipv6_eh = ipv6_eh;
     return ret;
 }

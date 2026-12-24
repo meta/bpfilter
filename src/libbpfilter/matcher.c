@@ -723,6 +723,68 @@ static void _bf_print_tcp_flags(const void *payload)
     }
 }
 
+static int _bf_parse_ipv6_exthdr(enum bf_matcher_type type,
+                                 enum bf_matcher_op op, void *payload,
+                                 const char *raw_payload)
+{
+    assert(payload);
+    assert(raw_payload);
+
+    _cleanup_free_ char *_raw_payload = NULL;
+    char *tmp;
+    char *saveptr;
+    char *token;
+    uint8_t *exthdrs = payload;
+
+    _raw_payload = strdup(raw_payload);
+    if (!_raw_payload)
+        goto err;
+
+    *exthdrs = 0;
+    tmp = _raw_payload;
+
+    while ((token = strtok_r(tmp, ",", &saveptr))) {
+        enum bf_ipv6_exthdr exthdr;
+        int r;
+
+        r = bf_ipv6_exthdr_from_str(token, &exthdr);
+        if (r)
+            goto err;
+
+        *exthdrs |= (uint8_t)BF_FLAG(exthdr);
+
+        tmp = NULL;
+    }
+
+    // A payload made only of separators doesn't name any header.
+    if (!*exthdrs)
+        goto err;
+
+    return 0;
+
+err:
+    bf_err(
+        "\"%s %s\" expects a comma-separated list of one or more IPv6 extension headers (hop, routing, frag, ah, dst, mh, hip, or shim6), not '%s'",
+        bf_matcher_type_to_str(type), bf_matcher_op_to_str(op), raw_payload);
+
+    return -EINVAL;
+}
+
+static void _bf_print_ipv6_exthdr(const void *payload)
+{
+    assert(payload);
+
+    uint8_t exthdrs = *(uint8_t *)payload;
+
+    for (uint32_t i = 0; i < _BF_IPV6_EXTHDR_MAX; ++i) {
+        if (exthdrs & BF_FLAG(i)) {
+            exthdrs &= ~BF_FLAG(i);
+            (void)fprintf(stdout, "%s%s", bf_ipv6_exthdr_to_str(i),
+                          exthdrs ? "," : "");
+        }
+    }
+}
+
 static int _bf_parse_icmp_type(enum bf_matcher_type type, enum bf_matcher_op op,
                                void *payload, const char *raw_payload)
 {
@@ -1193,6 +1255,23 @@ static struct bf_matcher_meta _bf_matcher_metas[_BF_MATCHER_TYPE_MAX] = {
                 {
                     BF_MATCHER_OPS(BF_MATCHER_EQ, sizeof(uint8_t),
                                    _bf_parse_dscp, _bf_print_dscp),
+                },
+        },
+    [BF_MATCHER_IP6_EXTHDR] =
+        {
+            .layer = BF_MATCHER_LAYER_3,
+            .unsupported_hooks = BF_FLAGS(_BF_HOOKS_CGROUP_SOCK_ADDR_ALL),
+            .hdr_id = ETH_P_IPV6,
+            .hdr_payload_size = sizeof(uint8_t),
+            .hdr_payload_offset = 0,
+            .ops =
+                {
+                    BF_MATCHER_OPS(BF_MATCHER_ANY, sizeof(uint8_t),
+                                   _bf_parse_ipv6_exthdr,
+                                   _bf_print_ipv6_exthdr),
+                    BF_MATCHER_OPS(BF_MATCHER_ALL, sizeof(uint8_t),
+                                   _bf_parse_ipv6_exthdr,
+                                   _bf_print_ipv6_exthdr),
                 },
         },
     [BF_MATCHER_TCP_SPORT] =
@@ -1826,6 +1905,7 @@ static const char *_bf_matcher_type_strs[] = {
     [BF_MATCHER_ICMPV6_CODE] = "icmpv6.code",
     [BF_MATCHER_SET] = "<set>",
     [BF_MATCHER_META_PID] = "meta.pid",
+    [BF_MATCHER_IP6_EXTHDR] = "ip6.exthdr",
 };
 
 static_assert_enum_mapping(_bf_matcher_type_strs, _BF_MATCHER_TYPE_MAX);
@@ -1905,6 +1985,36 @@ int bf_tcp_flag_from_str(const char *str, enum bf_tcp_flag *flag)
     for (size_t i = 0; i < _BF_TCP_MAX; ++i) {
         if (bf_streq_i(_bf_tcp_flags_strs[i], str)) {
             *flag = i;
+            return 0;
+        }
+    }
+
+    return -EINVAL;
+}
+
+static const char *_bf_ipv6_exthdr_strs[] = {
+    [BF_IPV6_EXTHDR_HOP] = "hop",   [BF_IPV6_EXTHDR_ROUTING] = "routing",
+    [BF_IPV6_EXTHDR_FRAG] = "frag", [BF_IPV6_EXTHDR_AH] = "ah",
+    [BF_IPV6_EXTHDR_DST] = "dst",   [BF_IPV6_EXTHDR_MH] = "mh",
+    [BF_IPV6_EXTHDR_HIP] = "hip",   [BF_IPV6_EXTHDR_SHIM6] = "shim6",
+};
+static_assert_enum_mapping(_bf_ipv6_exthdr_strs, _BF_IPV6_EXTHDR_MAX);
+
+const char *bf_ipv6_exthdr_to_str(enum bf_ipv6_exthdr exthdr)
+{
+    assert(0 <= exthdr && exthdr < _BF_IPV6_EXTHDR_MAX);
+
+    return _bf_ipv6_exthdr_strs[exthdr];
+}
+
+int bf_ipv6_exthdr_from_str(const char *str, enum bf_ipv6_exthdr *exthdr)
+{
+    assert(str);
+    assert(exthdr);
+
+    for (size_t i = 0; i < _BF_IPV6_EXTHDR_MAX; ++i) {
+        if (bf_streq_i(_bf_ipv6_exthdr_strs[i], str)) {
+            *exthdr = i;
             return 0;
         }
     }

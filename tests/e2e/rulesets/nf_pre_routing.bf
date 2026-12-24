@@ -138,6 +138,14 @@ chain nf_pre_routing BF_HOOK_NF_PRE_ROUTING ACCEPT
         counter
         CONTINUE
     rule
+        ip6.exthdr any frag
+        ip6.exthdr any hop,Routing
+        ip6.exthdr not any ah
+        ip6.exthdr all dst,mh
+        ip6.exthdr not all hip,shim6
+        counter
+        CONTINUE
+    rule
         tcp.sport eq 0
         tcp.sport eq 17
         tcp.sport eq 65535

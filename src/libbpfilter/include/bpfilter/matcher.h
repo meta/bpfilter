@@ -12,6 +12,7 @@
 #include <bpfilter/core/hashset.h>
 #include <bpfilter/dump.h>
 #include <bpfilter/pack.h>
+#include <bpfilter/runtime.h>
 
 /**
  * @file matcher.h
@@ -119,6 +120,8 @@ enum bf_matcher_type
     /// Matches the PID (thread group ID) of the process, as seen from the
     /// initial PID namespace.
     BF_MATCHER_META_PID,
+    /// Matches the IPv6 extension headers found in the packet.
+    BF_MATCHER_IP6_EXTHDR,
     _BF_MATCHER_TYPE_MAX,
 };
 
@@ -484,6 +487,23 @@ const char *bf_tcp_flag_to_str(enum bf_tcp_flag flag);
  * @return 0 on success, or negative errno value on failure.
  */
 int bf_tcp_flag_from_str(const char *str, enum bf_tcp_flag *flag);
+
+/**
+ * @brief Convert an IPv6 extension header to a string.
+ *
+ * @param exthdr IPv6 extension header to convert.
+ * @return String representation of the IPv6 extension header.
+ */
+const char *bf_ipv6_exthdr_to_str(enum bf_ipv6_exthdr exthdr);
+
+/**
+ * @brief Convert a string to the corresponding IPv6 extension header.
+ *
+ * @param str String containing the name of the IPv6 extension header.
+ * @param exthdr IPv6 extension header value, if the parsing succeeds.
+ * @return 0 on success, or negative errno value on failure.
+ */
+int bf_ipv6_exthdr_from_str(const char *str, enum bf_ipv6_exthdr *exthdr);
 
 /**
  * Convert a IPv6 next-header to a string.

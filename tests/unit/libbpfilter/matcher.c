@@ -623,6 +623,20 @@ static void dump_tcp_flags(void **state)
     bf_matcher_dump(matcher, &prefix);
 }
 
+static void dump_ipv6_exthdr(void **state)
+{
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    prefix_t prefix = {};
+    uint8_t exthdrs = (1 << BF_IPV6_EXTHDR_HOP) | (1 << BF_IPV6_EXTHDR_FRAG);
+
+    (void)state;
+
+    // Test dumping IPv6 extension headers matcher (tests _bf_print_ipv6_exthdr)
+    assert_ok(bf_matcher_new(&matcher, BF_MATCHER_IP6_EXTHDR, BF_MATCHER_ANY,
+                             &exthdrs, sizeof(exthdrs), false));
+    bf_matcher_dump(matcher, &prefix);
+}
+
 static void dump_icmp_type(void **state)
 {
     _free_bf_matcher_ struct bf_matcher *matcher = NULL;
@@ -1610,6 +1624,134 @@ static void icmpv6_code(void **state)
     bf_matcher_dump(matcher, &prefix);
 }
 
+static void ipv6_exthdr_to_str_to_enum(void **state)
+{
+    enum bf_ipv6_exthdr exthdr;
+
+    (void)state;
+
+    for (int i = 0; i < _BF_IPV6_EXTHDR_MAX; ++i) {
+        const char *str = bf_ipv6_exthdr_to_str(i);
+
+        assert_non_null(str);
+        assert_ok(bf_ipv6_exthdr_from_str(str, &exthdr));
+        assert_int_equal(exthdr, i);
+    }
+
+    // Names are case insensitive
+    assert_ok(bf_ipv6_exthdr_from_str("FRAG", &exthdr));
+    assert_int_equal(exthdr, BF_IPV6_EXTHDR_FRAG);
+
+    assert_err(bf_ipv6_exthdr_from_str("invalid", &exthdr));
+    assert_err(bf_ipv6_exthdr_from_str("tcp", &exthdr));
+    assert_err(bf_ipv6_exthdr_from_str("", &exthdr));
+}
+
+static void ip6_exthdr(void **state)
+{
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    const struct bf_matcher_ops *ops;
+
+    (void)state;
+
+    assert_ok(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                      BF_MATCHER_ANY, "frag", false));
+    assert_int_equal(bf_matcher_payload_len(matcher), sizeof(uint8_t));
+    assert_int_equal(*(uint8_t *)bf_matcher_payload(matcher),
+                     1 << BF_IPV6_EXTHDR_FRAG);
+    bf_matcher_free(&matcher);
+
+    assert_ok(
+        bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR, BF_MATCHER_ANY,
+                                "hop,routing,frag,ah,dst,mh,hip,shim6", false));
+    assert_int_equal(*(uint8_t *)bf_matcher_payload(matcher), 0xff);
+    bf_matcher_free(&matcher);
+
+    // Case insensitive, repeated headers are merged
+    assert_ok(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                      BF_MATCHER_ALL, "DST,Hop,dst", true));
+    assert_int_equal(*(uint8_t *)bf_matcher_payload(matcher),
+                     (1 << BF_IPV6_EXTHDR_HOP) | (1 << BF_IPV6_EXTHDR_DST));
+    assert_true(bf_matcher_get_negate(matcher));
+
+    // Test printing via ops
+    ops = bf_matcher_get_ops(BF_MATCHER_IP6_EXTHDR, BF_MATCHER_ALL);
+    assert_non_null(ops);
+    assert_non_null(ops->print);
+    ops->print(bf_matcher_payload(matcher));
+
+    // Presence is not an exact match, and can't be used as a set key
+    assert_null(bf_matcher_get_ops(BF_MATCHER_IP6_EXTHDR, BF_MATCHER_EQ));
+    assert_null(bf_matcher_get_ops(BF_MATCHER_IP6_EXTHDR, BF_MATCHER_IN));
+}
+
+static void ip6_exthdr_print(void **state)
+{
+    struct bft_streams *streams = *(struct bft_streams **)state;
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    _free_bf_matcher_ struct bf_matcher *reparsed = NULL;
+    const struct bf_matcher_ops *ops;
+
+    assert_ok(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                      BF_MATCHER_ANY, "DST,Hop,dst,shim6",
+                                      false));
+
+    ops = bf_matcher_get_ops(BF_MATCHER_IP6_EXTHDR, BF_MATCHER_ANY);
+    assert_non_null(ops);
+    ops->print(bf_matcher_payload(matcher));
+    bft_streams_flush(streams);
+    assert_string_equal(streams->stdout_buf, "hop,dst,shim6");
+
+    // The printed payload must be accepted by the parser
+    assert_ok(bf_matcher_new_from_raw(&reparsed, BF_MATCHER_IP6_EXTHDR,
+                                      BF_MATCHER_ANY, streams->stdout_buf,
+                                      false));
+    assert_int_equal(*(uint8_t *)bf_matcher_payload(reparsed),
+                     *(uint8_t *)bf_matcher_payload(matcher));
+}
+
+static void ip6_exthdr_print_all(void **state)
+{
+    struct bft_streams *streams = *(struct bft_streams **)state;
+    _free_bf_matcher_ struct bf_matcher *reparsed = NULL;
+    const struct bf_matcher_ops *ops;
+    uint8_t exthdrs = 0xff;
+
+    ops = bf_matcher_get_ops(BF_MATCHER_IP6_EXTHDR, BF_MATCHER_ALL);
+    assert_non_null(ops);
+    ops->print(&exthdrs);
+    bft_streams_flush(streams);
+    assert_string_equal(streams->stdout_buf,
+                        "hop,routing,frag,ah,dst,mh,hip,shim6");
+
+    assert_ok(bf_matcher_new_from_raw(&reparsed, BF_MATCHER_IP6_EXTHDR,
+                                      BF_MATCHER_ALL, streams->stdout_buf,
+                                      false));
+    assert_int_equal(*(uint8_t *)bf_matcher_payload(reparsed), exthdrs);
+}
+
+static void ip6_exthdr_invalid(void **state)
+{
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+
+    (void)state;
+
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                       BF_MATCHER_ANY, "invalid", false));
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                       BF_MATCHER_ANY, "frag,invalid", false));
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                       BF_MATCHER_ALL, "tcp", false));
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                       BF_MATCHER_ALL, "44", false));
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                       BF_MATCHER_ANY, "", false));
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                       BF_MATCHER_ANY, ",", false));
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_IP6_EXTHDR,
+                                       BF_MATCHER_EQ, "frag", false));
+}
+
 static void ip6_dscp(void **state)
 {
     _free_bf_matcher_ struct bf_matcher *matcher = NULL;
@@ -2365,6 +2507,7 @@ int main(void)
         cmocka_unit_test(dump_port),
         cmocka_unit_test(dump_l4_proto),
         cmocka_unit_test(dump_tcp_flags),
+        cmocka_unit_test(dump_ipv6_exthdr),
         cmocka_unit_test(dump_icmp_type),
         cmocka_unit_test(dump_various_ops),
         cmocka_unit_test(matcher_type_to_str),
@@ -2403,6 +2546,15 @@ int main(void)
         cmocka_unit_test(ipv6_network_invalid),
         cmocka_unit_test(icmp_code),
         cmocka_unit_test(icmpv6_code),
+        cmocka_unit_test(ipv6_exthdr_to_str_to_enum),
+        cmocka_unit_test(ip6_exthdr),
+        cmocka_unit_test_setup_teardown(ip6_exthdr_print,
+                                        btf_setup_redirect_streams,
+                                        bft_teardown_redirect_streams),
+        cmocka_unit_test_setup_teardown(ip6_exthdr_print_all,
+                                        btf_setup_redirect_streams,
+                                        bft_teardown_redirect_streams),
+        cmocka_unit_test(ip6_exthdr_invalid),
         cmocka_unit_test(ip6_dscp),
         cmocka_unit_test(ip6_dscp_invalid),
         cmocka_unit_test(icmpv6_type),

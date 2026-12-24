@@ -1039,6 +1039,38 @@ static void matcher_operator_validation(void **state)
     assert_int_equal(bf_chain_add_rule(chain, rule), -EINVAL);
 }
 
+static void add_rule_ip6_exthdr_empty_payload(void **state)
+{
+    _free_bf_chain_ struct bf_chain *chain = NULL;
+    _free_bf_rule_ struct bf_rule *rule = NULL;
+    const enum bf_matcher_op ops[] = {BF_MATCHER_ANY, BF_MATCHER_ALL};
+    uint8_t empty = 0;
+    uint8_t frag = 1 << BF_IPV6_EXTHDR_FRAG;
+
+    (void)state;
+
+    assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
+                           NULL));
+
+    // The rule language can't express an empty list of extension headers
+    for (size_t i = 0; i < ARRAY_SIZE(ops); ++i) {
+        _free_bf_rule_ struct bf_rule *invalid = NULL;
+
+        assert_ok(bf_rule_new(&invalid));
+        invalid->verdict = BF_VERDICT_DROP;
+        assert_ok(bf_rule_add_matcher(invalid, BF_MATCHER_IP6_EXTHDR, ops[i],
+                                      &empty, sizeof(empty), false));
+        assert_int_equal(bf_chain_add_rule(chain, invalid), -EINVAL);
+    }
+
+    assert_ok(bf_rule_new(&rule));
+    rule->verdict = BF_VERDICT_DROP;
+    assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_IP6_EXTHDR, BF_MATCHER_ANY,
+                                  &frag, sizeof(frag), false));
+    assert_ok(bf_chain_add_rule(chain, rule));
+    TAKE_PTR(rule);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -1071,6 +1103,7 @@ int main(void)
         cmocka_unit_test(unpack_duplicate_sets),
         cmocka_unit_test(redirect_validation),
         cmocka_unit_test(matcher_operator_validation),
+        cmocka_unit_test(add_rule_ip6_exthdr_empty_payload),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);
