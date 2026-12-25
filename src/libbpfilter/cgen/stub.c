@@ -245,7 +245,12 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
          BPF_ST_MEM(BPF_H, BPF_REG_10, BF_PROG_CTX_OFF(frag_offset), 0));
 
     /* Keep the EtherType in r7 for meta.l3_proto. A zero size in r4 skips
-     * the header read when the EtherType is neither IPv4 nor IPv6. */
+     * the header read when the EtherType is neither IPv4 nor IPv6.
+     *
+     * Non-IP packets also reset l4_offset and ip_payload_end: both are only
+     * written by the IPv4/IPv6 parsers below, and the verifier (Linux 6.6+)
+     * tracks the stack slots initialized on each path merged after the switch.
+     * Zeroing them here is a no-op for IPv4/IPv6, which overwrite them. */
     {
         _clean_bf_swich_ struct bf_swich swich =
             bf_swich_get(program, BPF_REG_7);
@@ -256,7 +261,9 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
                           BPF_MOV64_IMM(BPF_REG_4, sizeof(struct ipv6hdr)));
         EMIT_SWICH_DEFAULT(
             &swich, BPF_MOV64_IMM(BPF_REG_4, 0),
-            BPF_ST_MEM(BPF_DW, BPF_REG_10, BF_PROG_CTX_OFF(l3_hdr), 0));
+            BPF_ST_MEM(BPF_DW, BPF_REG_10, BF_PROG_CTX_OFF(l3_hdr), 0),
+            BPF_ST_MEM(BPF_W, BPF_REG_10, BF_PROG_CTX_OFF(l4_offset), 0),
+            BPF_ST_MEM(BPF_W, BPF_REG_10, BF_PROG_CTX_OFF(ip_payload_end), 0));
 
         r = bf_swich_generate(&swich);
         if (r)

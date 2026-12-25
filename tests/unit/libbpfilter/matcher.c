@@ -1980,6 +1980,16 @@ static void print_functions(void **state)
     assert_non_null(ops->print);
     ops->print(bf_matcher_payload(matcher));
     bf_matcher_free(&matcher);
+
+    // Test _bf_print_bytes via ops
+    assert_ok(
+        bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+                                "l3+12 { 0xc0, 0x00, 0x02, 0x01 }", false));
+    ops = bf_matcher_get_ops(BF_MATCHER_META_BYTES, BF_MATCHER_EQ);
+    assert_non_null(ops);
+    assert_non_null(ops->print);
+    ops->print(bf_matcher_payload(matcher));
+    bf_matcher_free(&matcher);
 }
 
 static void error_paths_parse(void **state)
@@ -2336,6 +2346,290 @@ static void meta_flow_probability_pack_unpack(void **state)
     assert_true(bft_matcher_equal(source, destination));
 }
 
+static void bytes_anchor_conversions(void **state)
+{
+    enum bf_matcher_bytes_anchor anchor;
+
+    (void)state;
+
+    for (enum bf_matcher_bytes_anchor a = 0; a < _BF_MATCHER_BYTES_ANCHOR_MAX;
+         ++a) {
+        const char *str = bf_matcher_bytes_anchor_to_str(a);
+
+        assert_non_null(str);
+        assert_ok(bf_matcher_bytes_anchor_from_str(str, &anchor));
+        assert_int_equal(anchor, a);
+    }
+
+    assert_ok(bf_matcher_bytes_anchor_from_str("L3", &anchor));
+    assert_int_equal(anchor, BF_MATCHER_BYTES_ANCHOR_L3);
+    assert_ok(bf_matcher_bytes_anchor_from_str("L4", &anchor));
+    assert_int_equal(anchor, BF_MATCHER_BYTES_ANCHOR_L4);
+
+    assert_err(bf_matcher_bytes_anchor_from_str("", &anchor));
+    assert_err(bf_matcher_bytes_anchor_from_str("l2", &anchor));
+    assert_err(bf_matcher_bytes_anchor_from_str("l5", &anchor));
+    assert_err(bf_matcher_bytes_anchor_from_str("invalid", &anchor));
+}
+
+static void meta_bytes(void **state)
+{
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    _free_bf_matcher_ struct bf_matcher *copy = NULL;
+    _free_bf_matcher_ struct bf_matcher *restored = NULL;
+    _free_bf_wpack_ bf_wpack_t *wpack = NULL;
+    _free_bf_rpack_ bf_rpack_t *rpack = NULL;
+    const struct bf_matcher_meta *meta;
+    const struct bf_matcher_ops *ops;
+    struct bf_matcher_bytes bytes;
+    const void *data;
+    size_t data_len;
+    prefix_t prefix = {};
+    char max_payload[512];
+    int pos;
+
+    (void)state;
+
+    meta = bf_matcher_get_meta(BF_MATCHER_META_BYTES);
+    assert_non_null(meta);
+    assert_int_equal(meta->layer, BF_MATCHER_NO_LAYER);
+    assert_int_not_equal(meta->unsupported_hooks &
+                             BF_FLAG(BF_HOOK_CGROUP_SOCK_ADDR_CONNECT4),
+                         0);
+    assert_int_not_equal(meta->unsupported_hooks &
+                             BF_FLAG(BF_HOOK_CGROUP_SOCK_ADDR_CONNECT6),
+                         0);
+    assert_int_not_equal(meta->unsupported_hooks &
+                             BF_FLAG(BF_HOOK_CGROUP_SOCK_ADDR_SENDMSG4),
+                         0);
+    assert_int_not_equal(meta->unsupported_hooks &
+                             BF_FLAG(BF_HOOK_CGROUP_SOCK_ADDR_SENDMSG6),
+                         0);
+    assert_int_equal(meta->unsupported_hooks & BF_FLAG(BF_HOOK_XDP), 0);
+    assert_int_equal(meta->unsupported_hooks & BF_FLAG(BF_HOOK_TC_INGRESS), 0);
+    assert_int_equal(meta->unsupported_hooks & BF_FLAG(BF_HOOK_NF_LOCAL_IN), 0);
+    assert_int_equal(
+        meta->unsupported_hooks & BF_FLAG(BF_HOOK_CGROUP_SKB_INGRESS), 0);
+
+    ops = bf_matcher_get_ops(BF_MATCHER_META_BYTES, BF_MATCHER_EQ);
+    assert_non_null(ops);
+    assert_int_equal(ops->ref_payload_size, sizeof(struct bf_matcher_bytes));
+    assert_null(bf_matcher_get_ops(BF_MATCHER_META_BYTES, BF_MATCHER_IN));
+    assert_null(bf_matcher_get_ops(BF_MATCHER_META_BYTES, BF_MATCHER_RANGE));
+    assert_null(bf_matcher_get_ops(BF_MATCHER_META_BYTES, BF_MATCHER_ANY));
+    assert_null(bf_matcher_get_ops(BF_MATCHER_META_BYTES, BF_MATCHER_ALL));
+
+    // Basic L3 hex payload
+    assert_ok(
+        bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+                                "l3+12 { 0xc0, 0x00, 0x02, 0x01 }", false));
+    assert_int_equal(bf_matcher_get_type(matcher), BF_MATCHER_META_BYTES);
+    assert_int_equal(bf_matcher_get_op(matcher), BF_MATCHER_EQ);
+    assert_false(bf_matcher_get_negate(matcher));
+    assert_int_equal(bf_matcher_payload_len(matcher), sizeof(bytes));
+    memcpy(&bytes, bf_matcher_payload(matcher), sizeof(bytes));
+    assert_int_equal(bytes.anchor, BF_MATCHER_BYTES_ANCHOR_L3);
+    assert_int_equal(bytes.offset, 12);
+    assert_int_equal(bytes.len, 4);
+    assert_int_equal(bytes.padding, 0);
+    assert_int_equal(bytes.data[0], 0xc0);
+    assert_int_equal(bytes.data[1], 0x00);
+    assert_int_equal(bytes.data[2], 0x02);
+    assert_int_equal(bytes.data[3], 0x01);
+    bf_matcher_dump(matcher, &prefix);
+
+    // Copy and pack/unpack round-trip
+    assert_ok(bf_matcher_new_from_copy(&copy, matcher));
+    assert_true(bft_matcher_equal(matcher, copy));
+    assert_ok(bf_wpack_new(&wpack));
+    assert_ok(bf_matcher_pack(matcher, wpack));
+    assert_ok(bf_wpack_get_data(wpack, &data, &data_len));
+    assert_ok(bf_rpack_new(&rpack, data, data_len));
+    assert_ok(bf_matcher_new_from_pack(&restored, bf_rpack_root(rpack), NULL));
+    assert_true(bft_matcher_equal(matcher, restored));
+    bf_matcher_free(&matcher);
+    bf_matcher_free(&copy);
+    bf_matcher_free(&restored);
+    bf_wpack_free(&wpack);
+    bf_rpack_free(&rpack);
+
+    // Mixed decimal/hex, case-insensitive anchor, whitespace, negate
+    assert_ok(bf_matcher_new_from_raw(
+        &matcher, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+        "L4+65535{\n 0, 08, 255 , 0x00, 0XAB, 0xff \n}  ", true));
+    assert_true(bf_matcher_get_negate(matcher));
+    memcpy(&bytes, bf_matcher_payload(matcher), sizeof(bytes));
+    assert_int_equal(bytes.anchor, BF_MATCHER_BYTES_ANCHOR_L4);
+    assert_int_equal(bytes.offset, 65535);
+    assert_int_equal(bytes.len, 6);
+    assert_int_equal(bytes.data[0], 0);
+    assert_int_equal(bytes.data[1], 8);
+    assert_int_equal(bytes.data[2], 255);
+    assert_int_equal(bytes.data[3], 0x00);
+    assert_int_equal(bytes.data[4], 0xab);
+    assert_int_equal(bytes.data[5], 0xff);
+    bf_matcher_free(&matcher);
+
+    // Maximum length (64 bytes)
+    pos = snprintf(max_payload, sizeof(max_payload), "l4+0 { ");
+    for (int i = 0; i < BF_MATCHER_META_BYTES_MAX_LEN; ++i) {
+        pos += snprintf(max_payload + pos, sizeof(max_payload) - (size_t)pos,
+                        "%s0x%02x", i ? ", " : "", i);
+    }
+    (void)snprintf(max_payload + pos, sizeof(max_payload) - (size_t)pos, " }");
+
+    assert_ok(bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_BYTES,
+                                      BF_MATCHER_EQ, max_payload, false));
+    memcpy(&bytes, bf_matcher_payload(matcher), sizeof(bytes));
+    assert_int_equal(bytes.len, BF_MATCHER_META_BYTES_MAX_LEN);
+    for (uint8_t i = 0; i < BF_MATCHER_META_BYTES_MAX_LEN; ++i)
+        assert_int_equal(bytes.data[i], i);
+}
+
+static void meta_bytes_invalid(void **state)
+{
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    _free_bf_set_ struct bf_set *set = NULL;
+    const enum bf_matcher_type key[] = {BF_MATCHER_META_BYTES};
+    struct bf_matcher_bytes bytes = {};
+    char over_payload[512];
+    int pos;
+    const char *invalid_raw[] = {
+        "",
+        "l3 { 0x45 }",
+        "l4 { 0x01 }",
+        "l2+0 { 0x01 }",
+        "l5+0 { 0x01 }",
+        "+0 { 0x01 }",
+        "toolonganchor+0 { 0x01 }",
+        "l3+ { 0x01 }",
+        "l3+-1 { 0x01 }",
+        "l3+-18446744073709551615 { 0x01 }",
+        "l3++1 { 0x01 }",
+        "l3+0x10 { 0x01 }",
+        "l3+abc { 0x01 }",
+        "l3+12a { 0x01 }",
+        "l3+65536 { 0x01 }",
+        "l3+4294967296 { 0x01 }",
+        "l3+99999999999999999999 { 0x01 }",
+        "l3+0",
+        "l3+0 {}",
+        "l3+0 { }",
+        "l3+0 { 0x01",
+        "l3+0 { 0x01 } extra",
+        "l3+0 { , 0x01 }",
+        "l3+0 { 0x01, }",
+        "l3+0 { 0x01,, 0x02 }",
+        "l3+0 { 0x01 0x02 }",
+        "l3+0 { 0x }",
+        "l3+0 { 0x0x10 }",
+        "l3+0 { 0x100 }",
+        "l3+0 { 256 }",
+        "l3+0 { -1 }",
+        "l3+0 { -18446744073709551615 }",
+        "l3+0 { 0x1g }",
+        "l3+0 { ff }",
+        "l3+0 { 12a }",
+    };
+
+    (void)state;
+
+    for (size_t i = 0; i < ARRAY_SIZE(invalid_raw); ++i) {
+        assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_BYTES,
+                                           BF_MATCHER_EQ, invalid_raw[i],
+                                           false));
+        assert_null(matcher);
+    }
+
+    // 65 bytes exceeds BF_MATCHER_META_BYTES_MAX_LEN
+    pos = snprintf(over_payload, sizeof(over_payload), "l3+0 { ");
+    for (int i = 0; i <= BF_MATCHER_META_BYTES_MAX_LEN; ++i) {
+        pos += snprintf(over_payload + pos, sizeof(over_payload) - (size_t)pos,
+                        "%s0x00", i ? ", " : "");
+    }
+    (void)snprintf(over_payload + pos, sizeof(over_payload) - (size_t)pos,
+                   " }");
+    assert_err(bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_BYTES,
+                                       BF_MATCHER_EQ, over_payload, false));
+    assert_null(matcher);
+
+    // Direct bf_matcher_new() rejects malformed payloads
+    assert_err(bf_matcher_new(&matcher, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+                              NULL, 0, false));
+    assert_err(bf_matcher_new(&matcher, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+                              &bytes, sizeof(bytes) - 1, false));
+
+    bytes.anchor = BF_MATCHER_BYTES_ANCHOR_L3;
+    bytes.len = 0;
+    assert_err(bf_matcher_new(&matcher, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+                              &bytes, sizeof(bytes), false));
+
+    bytes.len = BF_MATCHER_META_BYTES_MAX_LEN + 1;
+    assert_err(bf_matcher_new(&matcher, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+                              &bytes, sizeof(bytes), false));
+
+    bytes.len = 1;
+    bytes.anchor = _BF_MATCHER_BYTES_ANCHOR_MAX;
+    assert_err(bf_matcher_new(&matcher, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+                              &bytes, sizeof(bytes), false));
+
+    bytes.anchor = (enum bf_matcher_bytes_anchor) - 1;
+    assert_err(bf_matcher_new(&matcher, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+                              &bytes, sizeof(bytes), false));
+    assert_null(matcher);
+
+    // Unpack rejects corrupted/misaligned/invalid payloads
+    {
+        struct bf_matcher_bytes bad_anchor = {
+            .anchor = _BF_MATCHER_BYTES_ANCHOR_MAX,
+            .len = 1,
+        };
+        struct bf_matcher_bytes bad_zero_len = {
+            .anchor = BF_MATCHER_BYTES_ANCHOR_L3,
+            .len = 0,
+        };
+        struct bf_matcher_bytes bad_long_len = {
+            .anchor = BF_MATCHER_BYTES_ANCHOR_L4,
+            .len = BF_MATCHER_META_BYTES_MAX_LEN + 1,
+        };
+        uint8_t oversized[sizeof(struct bf_matcher_bytes) + 1] = {};
+        const struct
+        {
+            enum bf_matcher_op op;
+            const void *payload;
+            size_t len;
+        } cases[] = {
+            {BF_MATCHER_EQ, &bad_anchor, sizeof(bad_anchor)},
+            {BF_MATCHER_EQ, &bad_zero_len, sizeof(bad_zero_len)},
+            {BF_MATCHER_EQ, &bad_long_len, sizeof(bad_long_len)},
+            {BF_MATCHER_EQ, &bad_zero_len, sizeof(bad_zero_len) - 1},
+            {BF_MATCHER_EQ, oversized, sizeof(oversized)},
+            {BF_MATCHER_RANGE, &bad_anchor, sizeof(bad_anchor)},
+        };
+
+        for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+            _free_bf_wpack_ bf_wpack_t *wpack = NULL;
+            _free_bf_rpack_ bf_rpack_t *rpack = NULL;
+            const void *data;
+            size_t data_len;
+
+            assert_ok(bf_wpack_new(&wpack));
+            bf_wpack_kv_int(wpack, "type", BF_MATCHER_META_BYTES);
+            bf_wpack_kv_int(wpack, "op", cases[i].op);
+            bf_wpack_kv_bin(wpack, "payload", cases[i].payload, cases[i].len);
+            assert_ok(bf_wpack_get_data(wpack, &data, &data_len));
+            assert_ok(bf_rpack_new(&rpack, data, data_len));
+            assert_err(
+                bf_matcher_new_from_pack(&matcher, bf_rpack_root(rpack), NULL));
+            assert_null(matcher);
+        }
+    }
+
+    // Sets reject meta.bytes
+    assert_err(bf_set_new(&set, "bad", key, ARRAY_SIZE(key)));
+    assert_null(set);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -2415,6 +2709,9 @@ int main(void)
         cmocka_unit_test(meta_flow_probability),
         cmocka_unit_test(meta_flow_probability_invalid),
         cmocka_unit_test(meta_flow_probability_pack_unpack),
+        cmocka_unit_test(bytes_anchor_conversions),
+        cmocka_unit_test(meta_bytes),
+        cmocka_unit_test(meta_bytes_invalid),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

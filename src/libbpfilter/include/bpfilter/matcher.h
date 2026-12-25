@@ -119,6 +119,9 @@ enum bf_matcher_type
     /// Matches the PID (thread group ID) of the process, as seen from the
     /// initial PID namespace.
     BF_MATCHER_META_PID,
+    /// Matches an arbitrary sequence of bytes located at a fixed offset from
+    /// the L3 or the L4 header.
+    BF_MATCHER_META_BYTES,
     _BF_MATCHER_TYPE_MAX,
 };
 
@@ -145,6 +148,42 @@ struct bf_matcher_ip6_addr
     /// 128-bits IPv6 mask.
     uint8_t mask[16];
 };
+
+/// Maximum number of bytes a `BF_MATCHER_META_BYTES` matcher can compare.
+#define BF_MATCHER_META_BYTES_MAX_LEN 64
+
+/**
+ * @brief Layer a `BF_MATCHER_META_BYTES` offset is relative to.
+ */
+enum bf_matcher_bytes_anchor
+{
+    /// The offset is relative to the start of the L3 header.
+    BF_MATCHER_BYTES_ANCHOR_L3,
+    /// The offset is relative to the start of the L4 header.
+    BF_MATCHER_BYTES_ANCHOR_L4,
+    _BF_MATCHER_BYTES_ANCHOR_MAX,
+};
+
+/**
+ * @brief Payload for the `BF_MATCHER_META_BYTES` matcher.
+ */
+struct bf_matcher_bytes
+{
+    /// Layer the offset is relative to.
+    enum bf_matcher_bytes_anchor anchor;
+    /// Offset of the first byte to match, from the anchor.
+    uint16_t offset;
+    /// Number of bytes to match, in [1, BF_MATCHER_META_BYTES_MAX_LEN].
+    uint8_t len;
+    /// Explicit padding, so the structure has no implicit padding.
+    uint8_t padding;
+    /// Bytes to match the packet against.
+    uint8_t data[BF_MATCHER_META_BYTES_MAX_LEN];
+};
+
+static_assert(sizeof(struct bf_matcher_bytes) ==
+                  8 + BF_MATCHER_META_BYTES_MAX_LEN,
+              "bf_matcher_bytes should not contain any implicit padding");
 
 /**
  * Define the IPv6 next headers.
@@ -467,6 +506,26 @@ const char *bf_matcher_op_to_str(enum bf_matcher_op op);
  * @return 0 on success, or negative errno value on failure.
  */
 int bf_matcher_op_from_str(const char *str, enum bf_matcher_op *op);
+
+/**
+ * @brief Convert a bytes matcher anchor to a string.
+ *
+ * @pre `anchor` is a valid `enum bf_matcher_bytes_anchor` value.
+ * @param anchor Anchor to convert.
+ * @return String representation of the anchor.
+ */
+const char *bf_matcher_bytes_anchor_to_str(enum bf_matcher_bytes_anchor anchor);
+
+/**
+ * @brief Convert a string to the corresponding bytes matcher anchor.
+ *
+ * @pre `str` and `anchor` are non-NULL.
+ * @param str String containing the name of an anchor.
+ * @param anchor On success, set to the parsed anchor. Unchanged on failure.
+ * @return 0 on success, or negative errno value on failure.
+ */
+int bf_matcher_bytes_anchor_from_str(const char *str,
+                                     enum bf_matcher_bytes_anchor *anchor);
 
 /**
  * @brief Convert a TCP flag to a string.

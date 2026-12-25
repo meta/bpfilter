@@ -1039,6 +1039,78 @@ static void matcher_operator_validation(void **state)
     assert_int_equal(bf_chain_add_rule(chain, rule), -EINVAL);
 }
 
+static void meta_bytes_validation(void **state)
+{
+    _free_bf_chain_ struct bf_chain *chain = NULL;
+    _free_bf_rule_ struct bf_rule *rule = NULL;
+    struct bf_matcher *matcher;
+    struct bf_matcher_bytes bytes = {
+        .anchor = BF_MATCHER_BYTES_ANCHOR_L3,
+        .offset = 0,
+        .len = 2,
+        .data = {0x45, 0x00},
+    };
+    const enum bf_hook sock_addr_hooks[] = {
+        BF_HOOK_CGROUP_SOCK_ADDR_CONNECT4,
+        BF_HOOK_CGROUP_SOCK_ADDR_CONNECT6,
+        BF_HOOK_CGROUP_SOCK_ADDR_SENDMSG4,
+        BF_HOOK_CGROUP_SOCK_ADDR_SENDMSG6,
+    };
+
+    (void)state;
+
+    // Rejected on all cgroup_sock_addr hooks
+    for (size_t i = 0; i < ARRAY_SIZE(sock_addr_hooks); ++i) {
+        assert_ok(bf_chain_new(&chain, "test", sock_addr_hooks[i],
+                               BF_VERDICT_ACCEPT, NULL, NULL));
+        assert_ok(bf_rule_new(&rule));
+        assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_META_BYTES,
+                                      BF_MATCHER_EQ, &bytes, sizeof(bytes),
+                                      false));
+        assert_int_equal(bf_chain_add_rule(chain, rule), -ENOTSUP);
+        bf_rule_free(&rule);
+        bf_chain_free(&chain);
+    }
+
+    // Unsupported operator rejected on packet hooks
+    assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
+                           NULL));
+    assert_ok(bf_rule_new(&rule));
+    assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_META_BYTES, BF_MATCHER_RANGE,
+                                  &bytes, sizeof(bytes), false));
+    assert_int_equal(bf_chain_add_rule(chain, rule), -EINVAL);
+    bf_rule_free(&rule);
+
+    // Valid on packet hooks; mutating payload fails bf_chain_validate_rules()
+    assert_ok(bf_rule_new(&rule));
+    assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_META_BYTES, BF_MATCHER_EQ,
+                                  &bytes, sizeof(bytes), false));
+    assert_ok(bf_chain_add_rule(chain, rule));
+    matcher = bf_list_node_get_data(bf_list_get_head(&rule->matchers));
+    TAKE_PTR(rule);
+
+    {
+        struct bf_matcher_bytes invalid = bytes;
+
+        invalid.anchor = _BF_MATCHER_BYTES_ANCHOR_MAX;
+        memcpy((void *)bf_matcher_payload(matcher), &invalid, sizeof(invalid));
+        assert_int_equal(bf_chain_validate_rules(chain), -EINVAL);
+
+        invalid = bytes;
+        invalid.len = 0;
+        memcpy((void *)bf_matcher_payload(matcher), &invalid, sizeof(invalid));
+        assert_int_equal(bf_chain_validate_rules(chain), -EINVAL);
+
+        invalid = bytes;
+        invalid.len = BF_MATCHER_META_BYTES_MAX_LEN + 1;
+        memcpy((void *)bf_matcher_payload(matcher), &invalid, sizeof(invalid));
+        assert_int_equal(bf_chain_validate_rules(chain), -EINVAL);
+
+        memcpy((void *)bf_matcher_payload(matcher), &bytes, sizeof(bytes));
+        assert_ok(bf_chain_validate_rules(chain));
+    }
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -1071,6 +1143,7 @@ int main(void)
         cmocka_unit_test(unpack_duplicate_sets),
         cmocka_unit_test(redirect_validation),
         cmocka_unit_test(matcher_operator_validation),
+        cmocka_unit_test(meta_bytes_validation),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);
