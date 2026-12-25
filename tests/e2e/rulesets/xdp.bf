@@ -11,6 +11,8 @@ chain xdp BF_HOOK_XDP ACCEPT
     rule
         meta.iface eq lo
         meta.iface eq 1
+        meta.iif eq lo
+        meta.iif eq 1
         counter
         ACCEPT
     rule

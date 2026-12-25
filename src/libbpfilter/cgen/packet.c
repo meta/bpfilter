@@ -358,6 +358,8 @@ int bf_packet_gen_inline_matcher(struct bf_codegen *program,
 
     switch (bf_matcher_get_type(matcher)) {
     case BF_MATCHER_META_IFACE:
+    case BF_MATCHER_META_IIF:
+    case BF_MATCHER_META_OIF:
     case BF_MATCHER_META_L3_PROTO:
     case BF_MATCHER_META_L4_PROTO:
     case BF_MATCHER_META_PROBABILITY:

@@ -52,6 +52,7 @@ enum bf_matcher_type
 {
     /// Matches the packet's network interface index. On ingress it represents
     /// the input interface, on egress the output interface.
+    /// @deprecated Use BF_MATCHER_META_IIF or BF_MATCHER_META_OIF.
     BF_MATCHER_META_IFACE,
     /// Matches the L3 protocol.
     BF_MATCHER_META_L3_PROTO,
@@ -119,6 +120,10 @@ enum bf_matcher_type
     /// Matches the PID (thread group ID) of the process, as seen from the
     /// initial PID namespace.
     BF_MATCHER_META_PID,
+    /// Matches the index of the interface the packet is received on.
+    BF_MATCHER_META_IIF,
+    /// Matches the index of the interface the packet is sent on.
+    BF_MATCHER_META_OIF,
     _BF_MATCHER_TYPE_MAX,
 };
 

@@ -23,6 +23,8 @@ chain cgroup_skb_ingress BF_HOOK_CGROUP_SKB_INGRESS ACCEPT
     rule
         meta.iface eq lo
         meta.iface eq 1
+        meta.iif eq lo
+        meta.iif eq 1
         counter
         ACCEPT
     rule

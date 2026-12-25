@@ -92,6 +92,8 @@
 
 # Meta matchers
 "meta.iface"
+"meta.iif"
+"meta.oif"
 "meta.l3_proto"
 "meta.l4_proto"
 "meta.sport"

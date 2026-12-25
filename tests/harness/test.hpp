@@ -73,6 +73,32 @@ enum class CounterType : uint8_t
 // Allow `bft::Error` instead of `bft::CounterType::Error`
 using enum CounterType;
 
+/**
+ * @brief Network interface created for a test, and deleted with the object.
+ *
+ * The interface is one end of a veth pair in the current network namespace.
+ * Use it to run a packet on an interface other than the loopback one, see
+ * `bft_assert_prog_run`.
+ */
+class Interface
+{
+private:
+    std::string _name;
+    uint32_t _index = 0;
+
+public:
+    Interface();
+    ~Interface();
+
+    Interface(const Interface &) = delete;
+    Interface &operator=(const Interface &) = delete;
+
+    [[nodiscard]] uint32_t index() const
+    {
+        return _index;
+    }
+};
+
 /// Index of a rule, or a counter that does not belong to a rule.
 using CounterId = std::variant<int, CounterType>;
 
@@ -224,9 +250,22 @@ int bft_e2e_teardown(void **state);
  * - NF (all others): L2 packet data (with Ethernet header) + nf_hook_state
  *   context. The kernel calls eth_type_trans() to consume the Ethernet header
  *   and validates that the ethertype matches pf.
+ *
+ * By default, the kernel runs the program as if the packet was received or
+ * sent on the loopback interface of the current network namespace. XDP, TC,
+ * and cgroup_skb programs can use another interface, through a `xdp_md` or
+ * `__sk_buff` context. Netfilter programs always use the loopback interface.
+ *
+ * @param chain_name Name of the chain to run the packet through.
+ * @param hook Hook the chain is attached to.
+ * @param pkt Packet to run.
+ * @param expected Expected return value of the program.
+ * @param ifindex Index of the interface the packet is received or sent on.
+ *        If 0, use the loopback interface. Must be 0 for Netfilter hooks.
  */
 void bft_assert_prog_run(const char *chain_name, enum bf_hook hook,
-                         const bft::Packet &pkt, int expected);
+                         const bft::Packet &pkt, int expected,
+                         uint32_t ifindex = 0);
 
 /**
  * @brief Run a packet through a chain's BPF program `runs` times and count

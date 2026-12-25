@@ -1,0 +1,2 @@
+chain test BF_HOOK_TC_EGRESS ACCEPT
+rule meta.oif eq eth0 DROP

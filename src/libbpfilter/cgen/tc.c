@@ -20,6 +20,7 @@
 
 #include "cgen/codegen.h"
 #include "cgen/matcher/cmp.h"
+#include "cgen/matcher/meta.h"
 #include "cgen/packet.h"
 #include "cgen/stub.h"
 #include "filter.h"
@@ -42,13 +43,17 @@ static int _bf_tc_gen_inline_prologue(struct bf_codegen *program)
      * @c ifindex which is the interface index the packet is processed by: if
      * a packet is redirected locally from interface #1 to interface #2, then
      * @c ingress_ifindex will contain @c 1 but @c ifindex will contains @c 2 .
-     * For egress, only @c ifindex is used.
+     * For egress, only @c ifindex is used. It is the input interface of an
+     * ingress chain, and the output interface of an egress chain.
      */
     if ((r = bf_btf_get_field_off("__sk_buff", "ifindex")) < 0)
         return r;
     EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_1, r));
-    EMIT(program,
-         BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2, BF_PROG_CTX_OFF(ifindex)));
+    EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2,
+                              bf_matcher_meta_hook_has_iif(
+                                  program->runtime.chain->hook) ?
+                                  BF_PROG_CTX_OFF(iifindex) :
+                                  BF_PROG_CTX_OFF(oifindex)));
 
     r = bf_stub_make_ctx_skb_dynptr(program, BPF_REG_1);
     if (r)
