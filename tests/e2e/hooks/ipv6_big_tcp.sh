@@ -83,7 +83,7 @@ PY
 
 check_big_tcp 'BF_HOOK_NF_LOCAL_OUT{priorities=101-102}' ::1 no 32120
 check_big_tcp 'BF_HOOK_NF_LOCAL_OUT{priorities=101-102}' ::1 yes 32121
-check_big_tcp 'BF_HOOK_TC_INGRESS{ifindex=1}' ::1 yes 32124
+check_big_tcp 'BF_HOOK_TC_INGRESS{iface=lo}' ::1 yes 32124
 # Loopback uses generic XDP and feeds its transmit buffers into the receive path.
-check_big_tcp 'BF_HOOK_XDP{ifindex=1}' 127.0.0.1 no 32122
-check_big_tcp 'BF_HOOK_XDP{ifindex=1}' ::1 no 32123
+check_big_tcp 'BF_HOOK_XDP{iface=lo}' 127.0.0.1 no 32122
+check_big_tcp 'BF_HOOK_XDP{iface=lo}' ::1 no 32123

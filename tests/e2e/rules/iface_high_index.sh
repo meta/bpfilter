@@ -30,9 +30,16 @@ ping -c 1 -W 0.5 ${IFACE_NS_IP_ADDR}
 
 for hook in BF_HOOK_XDP BF_HOOK_TC_INGRESS; do
     # Rule 0 uses the low 16 bits of the index only: it must not match
-    ${FROM_NS} ${BFCLI} ruleset set --from-str "chain c ${hook}{ifindex=${IFACE_IDX}} ACCEPT rule meta.iface eq $((IFACE_IDX & 0xffff)) icmp.type eq echo-request counter DROP rule meta.iface eq ${IFACE_IDX} icmp.type eq echo-request counter DROP"
+    ${FROM_NS} ${BFCLI} ruleset set --from-str "chain c ${hook}{iface=${IFACE_IDX}} ACCEPT rule meta.iface eq $((IFACE_IDX & 0xffff)) icmp.type eq echo-request counter DROP rule meta.iface eq ${IFACE_IDX} icmp.type eq echo-request counter DROP"
     (! ping -c 1 -W 0.5 ${IFACE_NS_IP_ADDR})
     test "$(get_counter c 0)" = "0"
     test "$(get_counter c 1)" = "1"
+
+    # Outside of the namespace, the index has no name: it's printed as is,
+    # and can be parsed back
+    header=$(nsenter --mount=${WORKDIR}/ns/mnt ${BFCLI} chain get --name c | head -n 1)
+    test "${header}" = "chain c ${hook}{iface=${IFACE_IDX}} ACCEPT"
+    ${BFCLI} ruleset set --dry-run --from-str "${header}"
+
     ${FROM_NS} ${BFCLI} ruleset flush
 done

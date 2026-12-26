@@ -14,18 +14,41 @@ ${FROM_NS} ${BFCLI} chain flush --name chain_attach_0
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_xdp_0 BF_HOOK_XDP ACCEPT rule ip4.proto icmp log link,transport,internet counter DROP"
 ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_xdp_1 BF_HOOK_XDP ACCEPT"
-${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_0 --option ifindex=${NS_IFINDEX}
-(! ${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_1 --option ifindex=${NS_IFINDEX})
+${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_0 --option iface=${VETH_NS}
+(! ${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_1 --option iface=${VETH_NS})
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_1
+
+# XDP, attached with the deprecated ifindex= option, printed as iface=
+ping -c 1 -W 0.1 ${NS_IP_ADDR}
+${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_xdp_ifindex BF_HOOK_XDP ACCEPT rule ip4.proto icmp counter DROP"
+output=$(${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_ifindex --option ifindex=${NS_IFINDEX} 2>&1)
+echo "${output}" | grep -q "ifindex= hook option is deprecated"
+(! ping -c 1 -W 0.1 ${NS_IP_ADDR})
+${FROM_NS} ${BFCLI} chain get --name chain_attach_xdp_ifindex | grep -q "BF_HOOK_XDP{iface=${VETH_NS}}"
+${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_ifindex
+
+# XDP, on an interface whose name can't be a hook option value: chain get
+# prints the index, so its output can be parsed back
+${FROM_NS} ip link add "bf+${_SHORT_ID}" type dummy
+PLUS_IFINDEX=$(${FROM_NS} ip -o link show "bf+${_SHORT_ID}" | cut -d: -f1)
+${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_xdp_plus BF_HOOK_XDP ACCEPT"
+${FROM_NS} ${BFCLI} chain attach --name chain_attach_xdp_plus --option "iface=bf+${_SHORT_ID}"
+header=$(${FROM_NS} ${BFCLI} chain get --name chain_attach_xdp_plus | head -n 1)
+test "${header}" = "chain chain_attach_xdp_plus BF_HOOK_XDP{iface=${PLUS_IFINDEX}} ACCEPT"
+${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_plus
+${FROM_NS} ${BFCLI} chain set --from-str "${header}"
+${FROM_NS} ${BFCLI} chain get --name chain_attach_xdp_plus | grep -q "BF_HOOK_XDP{iface=${PLUS_IFINDEX}}"
+${FROM_NS} ${BFCLI} chain flush --name chain_attach_xdp_plus
+${FROM_NS} ip link delete "bf+${_SHORT_ID}"
 
 # TC
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_tc_0 BF_HOOK_TC_EGRESS ACCEPT rule ip4.proto icmp log internet,link,transport counter DROP"
 ${FROM_NS} ${BFCLI} chain load --from-str "chain chain_attach_tc_1 BF_HOOK_TC_EGRESS ACCEPT"
-${FROM_NS} ${BFCLI} chain attach --name chain_attach_tc_0 --option ifindex=${NS_IFINDEX}
-${FROM_NS} ${BFCLI} chain attach --name chain_attach_tc_1 --option ifindex=${NS_IFINDEX}
+${FROM_NS} ${BFCLI} chain attach --name chain_attach_tc_0 --option iface=${VETH_NS}
+${FROM_NS} ${BFCLI} chain attach --name chain_attach_tc_1 --option iface=${VETH_NS}
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_tc_0
 ${FROM_NS} ${BFCLI} chain flush --name chain_attach_tc_1

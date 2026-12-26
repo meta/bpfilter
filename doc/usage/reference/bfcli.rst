@@ -57,7 +57,7 @@ Print the ruleset: request all the chains and rules with counters values.
 .. code:: shell
 
     $ sudo bfcli ruleset get
-      chain my_tc_chain BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+      chain my_tc_chain BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
           counters policy 87 packets 9085 bytes; error 0 packets 0 bytes
           rule
               ip4.saddr eq 192.168.1.1
@@ -74,7 +74,7 @@ Remove all the chains and rules. Once this command completes, bpfilter doesn't c
 .. code:: shell
 
     $ sudo bfcli ruleset get
-      chain my_tc_chain BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+      chain my_tc_chain BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
           counters policy 87 packets 9085 bytes; error 0 packets 0 bytes
           rule
               ip4.saddr eq 192.168.1.1
@@ -108,9 +108,9 @@ If you want to update an existing chain without downtime, use ``bfcli chain upda
           counters policy 0 packets 0 bytes; error 0 packets 0 bytes
 
     $ # Create an empty TC chain and attach it
-    $ sudo bfcli chain set --from-str "chain my_tc_chain BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT"
+    $ sudo bfcli chain set --from-str "chain my_tc_chain BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT"
     $ sudo bfcli chain get --name my_tc_chain
-      chain my_tc_chain BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+      chain my_tc_chain BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
           counters policy 35 packets 4091 bytes; error 0 packets 0 bytes
 
 ``chain get``
@@ -134,7 +134,7 @@ Print a chain.
 
     $ # Print a chain with a large set, eliding the set's content
     $ sudo bfcli chain get --name my_filter --no-set-content
-      chain my_filter BF_HOOK_XDP{ifindex=2} ACCEPT
+      chain my_filter BF_HOOK_XDP{iface=eth0} ACCEPT
           counters policy 0 packets 0 bytes; error 0 packets 0 bytes
           set blocklist (ip4.saddr) in { /* 4096 elements, content elided */ }
           rule
@@ -165,7 +165,7 @@ Every log entry begins with a shared header: the event timestamp in local wall-c
 
     $ # Create an XDP chain with logs and print the logs
     $ sudo bfcli chain set --from-str "
-      chain my_input_chain BF_HOOK_XDP{ifindex=2} ACCEPT
+      chain my_input_chain BF_HOOK_XDP{iface=eth0} ACCEPT
           rule
               meta.l4_proto tcp
               log transport
@@ -232,9 +232,9 @@ See :doc:`hooks` for a list of available hook options.
 
     $ # Load and attach an XDP chain, print it
     $ sudo bfcli chain load --from-str "chain my_xdp_chain BF_HOOK_XDP ACCEPT"
-    $ sudo bfcli chain attach --name my_xdp_chain --option ifindex=2
+    $ sudo bfcli chain attach --name my_xdp_chain --option iface=eth0
     $ sudo bfcli chain get --name my_xdp_chain
-      chain my_xdp_chain BF_HOOK_XDP{ifindex=2} ACCEPT
+      chain my_xdp_chain BF_HOOK_XDP{iface=eth0} ACCEPT
           counters policy 101 packets 11714 bytes; error 0 packets 0 bytes
 
 ``chain update``
@@ -255,18 +255,18 @@ If you want to modify the hook options, use ``bfcli chain set`` instead.
 .. code:: shell
 
     $ # Set an XDP chain and update it
-    $ sudo bfcli chain set --from-str "chain my_xdp_chain BF_HOOK_XDP{ifindex=2} ACCEPT"
+    $ sudo bfcli chain set --from-str "chain my_xdp_chain BF_HOOK_XDP{iface=eth0} ACCEPT"
     $ sudo bfcli chain get --name my_xdp_chain
-      chain my_xdp_chain BF_HOOK_XDP{ifindex=2} ACCEPT
+      chain my_xdp_chain BF_HOOK_XDP{iface=eth0} ACCEPT
           counters policy 307 packets 36544 bytes; error 0 packets 0 bytes
     $ sudo bfcli chain update --from-str "
-          chain my_xdp_chain BF_HOOK_XDP{ifindex=2} ACCEPT
+          chain my_xdp_chain BF_HOOK_XDP{iface=eth0} ACCEPT
               rule
                   ip4.proto eq icmp
                   counter
                   DROP"
     $ sudo bfcli chain get --name my_xdp_chain
-      chain my_xdp_chain BF_HOOK_XDP{ifindex=2} ACCEPT
+      chain my_xdp_chain BF_HOOK_XDP{iface=eth0} ACCEPT
           counters policy 204 packets 24074 bytes; error 0 packets 0 bytes
           rule
               ip4.proto eq icmp
@@ -294,7 +294,7 @@ At least one of ``--add`` or ``--remove`` must be specified.
 
     $ # Create a chain with a named set
     $ sudo bfcli chain set --from-str "
-          chain my_filter BF_HOOK_XDP{ifindex=2} ACCEPT
+          chain my_filter BF_HOOK_XDP{iface=eth0} ACCEPT
               set blocklist (ip4.saddr) in { 192.168.1.100 }
               rule
                   (ip4.saddr) in blocklist

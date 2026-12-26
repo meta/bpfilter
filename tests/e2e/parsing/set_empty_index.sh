@@ -20,7 +20,7 @@ make_sandbox
 # If handle->sets doesn't preserve index correspondence, the fixup for
 # set_index=1 will be out of bounds (handle->sets only has 1 entry at
 # index 0).
-${FROM_NS} ${BFCLI} chain set --from-str "chain test BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
+${FROM_NS} ${BFCLI} chain set --from-str "chain test BF_HOOK_XDP{iface=${VETH_NS}} ACCEPT
     set empty_first (ip4.saddr) in {}
     set active_second (ip4.saddr) in { ${HOST_IP_ADDR} }
     rule (ip4.saddr) in active_second counter DROP"

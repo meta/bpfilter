@@ -16,16 +16,16 @@ ${FROM_NS} ${BFCLI} chain update --from-str "chain chain_load_xdp_2 BF_HOOK_XDP 
 ${FROM_NS} ${BFCLI} chain flush --name chain_load_xdp_2
 
 # Chain exists and is attached
-${FROM_NS} ${BFCLI} chain set --from-str "chain chain_load_xdp_3 BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT"
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_load_xdp_3 BF_HOOK_XDP{iface=${VETH_NS}} ACCEPT"
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 ${FROM_NS} ${BFCLI} chain update --from-str "chain chain_load_xdp_3 BF_HOOK_XDP ACCEPT rule ip4.proto icmp log transport counter DROP"
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})
-${FROM_NS} ${BFCLI} chain update --name chain_load_xdp_3 --from-str "chain chain_load_xdp_3 BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT"
+${FROM_NS} ${BFCLI} chain update --name chain_load_xdp_3 --from-str "chain chain_load_xdp_3 BF_HOOK_XDP{iface=${VETH_NS}} ACCEPT"
 ping -c 1 -W 0.1 ${NS_IP_ADDR}
 ${FROM_NS} ${BFCLI} chain flush --name chain_load_xdp_3
 
 # A failed update leaves the attached chain unchanged
-${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_rollback BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT rule ip4.proto icmp DROP"
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_update_rollback BF_HOOK_XDP{iface=${VETH_NS}} ACCEPT rule ip4.proto icmp DROP"
 # A bf_ctx_tmp directory makes persisting the context fail
 ${FROM_NS} mkdir ${WORKDIR}/bpf/bpfilter/chain_update_rollback/bf_ctx_tmp
 (! ${FROM_NS} ${BFCLI} chain update --from-str "chain chain_update_rollback BF_HOOK_XDP ACCEPT")
@@ -64,7 +64,7 @@ echo "$chain_output" | grep -q 'chain chain_update_hook_nf BF_HOOK_NF_LOCAL_IN{p
 ${FROM_NS} ${BFCLI} chain flush --name chain_update_hook_nf
 
 # Counters are reset after chain update
-${FROM_NS} ${BFCLI} chain set --from-str "chain chain_load_xdp_4 BF_HOOK_XDP{ifindex=${NS_IFINDEX}} ACCEPT
+${FROM_NS} ${BFCLI} chain set --from-str "chain chain_load_xdp_4 BF_HOOK_XDP{iface=${VETH_NS}} ACCEPT
     rule ip4.proto icmp counter DROP
 "
 (! ping -c 1 -W 0.1 ${NS_IP_ADDR})

@@ -38,7 +38,7 @@ Check the content of the set
 .. code-block:: shell
 
     $ sudo bfcli chain get --name block_sources
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         counters policy 0 packets 0 bytes; error 0 packets 0 bytes
         set blocklist (ip4.saddr) in {
             192.0.2.3
@@ -57,7 +57,7 @@ If your set is large, printing every element makes the output unreadable. Use ``
 .. code-block:: shell
 
     $ sudo bfcli chain get --name block_sources --no-set-content
-    chain block_sources BF_HOOK_TC_INGRESS{ifindex=2} ACCEPT
+    chain block_sources BF_HOOK_TC_INGRESS{iface=eth0} ACCEPT
         counters policy 0 packets 0 bytes; error 0 packets 0 bytes
         set blocklist (ip4.saddr) in { /* 3 elements, content elided */ }
         rule
