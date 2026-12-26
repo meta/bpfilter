@@ -416,12 +416,15 @@ static_assert_enum_mapping(_bf_hookopts_ops, _BF_HOOKOPTS_MAX);
     ((_bf_hookopts_ops[type].supported_by & BF_FLAG(flavor)) ||                \
      _bf_hookopts_is_required((type), (flavor)))
 
-static struct bf_hookopts_ops *_bf_hookopts_get_ops(const char *key)
+static struct bf_hookopts_ops *_bf_hookopts_get_ops(const char *key,
+                                                    size_t key_len)
 {
     assert(key);
 
     for (enum bf_hookopts_type type = 0; type < _BF_HOOKOPTS_MAX; ++type) {
-        if (bf_streq(_bf_hookopts_ops[type].name, key))
+        const char *name = _bf_hookopts_ops[type].name;
+
+        if (strlen(name) == key_len && strncmp(name, key, key_len) == 0)
             return &_bf_hookopts_ops[type];
     }
 
@@ -588,7 +591,8 @@ void bf_hookopts_dump(const struct bf_hookopts *hookopts, prefix_t *prefix)
 
 int bf_hookopts_parse_opt(struct bf_hookopts *hookopts, const char *raw_opt)
 {
-    char *value;
+    const char *value;
+    size_t key_len;
     struct bf_hookopts_ops *ops;
     int r;
 
@@ -599,13 +603,13 @@ int bf_hookopts_parse_opt(struct bf_hookopts *hookopts, const char *raw_opt)
     if (!value)
         return -ENOENT;
 
-    *value = '\0';
+    key_len = (size_t)(value - raw_opt);
     ++value;
 
-    ops = _bf_hookopts_get_ops(raw_opt);
+    ops = _bf_hookopts_get_ops(raw_opt, key_len);
     if (!ops) {
-        return bf_err_r(-ENOTSUP, "unknown hook option '%s', ignoring",
-                        raw_opt);
+        return bf_err_r(-ENOTSUP, "unknown hook option '%.*s', ignoring",
+                        (int)key_len, raw_opt);
     }
 
     r = ops->parse(hookopts, value);

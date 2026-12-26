@@ -358,6 +358,25 @@ static void hookopts_parse_invalid_format(void **state)
     assert_err(bf_hookopts_parse_opt(hookopts, opt2));
 }
 
+static void hookopts_parse_opt_keeps_input(void **state)
+{
+    _free_bf_hookopts_ struct bf_hookopts *hookopts = NULL;
+    // A writable copy, to check it's not modified
+    char opt[] = "cgpath=/sys/fs/cgroup";
+
+    (void)state;
+
+    assert_ok(bf_hookopts_new(&hookopts));
+    assert_ok(bf_hookopts_parse_opt(hookopts, opt));
+    assert_string_equal(opt, "cgpath=/sys/fs/cgroup");
+    assert_string_equal(hookopts->cgpath, "/sys/fs/cgroup");
+
+    // Option names must match exactly
+    assert_err(bf_hookopts_parse_opt(hookopts, "cgpat=/sys/fs/cgroup"));
+    assert_err(bf_hookopts_parse_opt(hookopts, "cgpathx=/sys/fs/cgroup"));
+    assert_err(bf_hookopts_parse_opt(hookopts, "=/sys/fs/cgroup"));
+}
+
 static void hookopts_validate_xdp(void **state)
 {
     (void)state;
@@ -748,6 +767,7 @@ int main(void)
         cmocka_unit_test(hookopts_parse_priorities),
         cmocka_unit_test(hookopts_parse_unknown),
         cmocka_unit_test(hookopts_parse_invalid_format),
+        cmocka_unit_test(hookopts_parse_opt_keeps_input),
         cmocka_unit_test(hookopts_validate_xdp),
         cmocka_unit_test(hookopts_validate_tc),
         cmocka_unit_test(hookopts_validate_cgroup_skb),
