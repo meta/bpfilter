@@ -247,6 +247,31 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
                             bf_hook_to_str(chain->hook));
         }
 
+        if (type == BF_MATCHER_META_BYTES) {
+            struct bf_matcher_bytes bytes;
+
+            if (bf_matcher_payload_len(matcher) != sizeof(bytes)) {
+                return bf_err_r(
+                    -EINVAL, "invalid payload size for matcher %s in rule %u",
+                    bf_matcher_type_to_str(type), rule->index);
+            }
+
+            memcpy(&bytes, bf_matcher_payload(matcher), sizeof(bytes));
+
+            if (bytes.anchor < 0 ||
+                bytes.anchor >= _BF_MATCHER_BYTES_ANCHOR_MAX) {
+                return bf_err_r(-EINVAL,
+                                "invalid anchor for matcher %s in rule %u",
+                                bf_matcher_type_to_str(type), rule->index);
+            }
+
+            if (bytes.len == 0 || bytes.len > BF_MATCHER_META_BYTES_MAX_LEN) {
+                return bf_err_r(-EINVAL,
+                                "invalid length for matcher %s in rule %u",
+                                bf_matcher_type_to_str(type), rule->index);
+            }
+        }
+
         if (type == BF_MATCHER_SET) {
             const struct bf_set *set =
                 bf_chain_get_set_for_matcher(chain, matcher);

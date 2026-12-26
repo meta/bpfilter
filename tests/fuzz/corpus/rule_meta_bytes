@@ -1,0 +1,3 @@
+chain test BF_HOOK_TC_INGRESS ACCEPT
+rule meta.bytes eq l3+12 { 0x45, 0x00, 0x00, 0x00 } DROP
+rule meta.bytes not eq l4+8 { 0x50 } ACCEPT

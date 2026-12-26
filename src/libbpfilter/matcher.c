@@ -489,6 +489,246 @@ static void _bf_print_pid(const void *payload)
     (void)fprintf(stdout, "%" PRIu32, *(uint32_t *)payload);
 }
 
+/**
+ * @brief Skip the leading whitespaces of a string.
+ *
+ * @param str String to skip the whitespaces from. Can't be NULL.
+ * @return Pointer to the first non-whitespace character of `str`, or to its
+ *         NUL terminator.
+ */
+static const char *_bf_skip_blank(const char *str)
+{
+    assert(str);
+
+    while (isspace((unsigned char)*str))
+        ++str;
+
+    return str;
+}
+
+/**
+ * @brief Parse a single byte of a bytes matcher payload.
+ *
+ * The value is parsed as base-16 if it is prefixed with `0x` or `0X`, as
+ * base-10 otherwise. The whole token must be consumed and the value must fit
+ * in a byte.
+ *
+ * @param cursor String to parse, updated to the first character after the
+ *        parsed value on success. Can't be NULL.
+ * @param value Parsed value, on success. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+static int _bf_parse_byte(const char **cursor, uint8_t *value)
+{
+    const char *str = *cursor;
+    const char *digits;
+    char *endptr;
+    unsigned long byte;
+    int base = BF_BASE_10;
+
+    assert(cursor);
+    assert(value);
+
+    if (str[0] == '0' && (str[1] == 'x' || str[1] == 'X')) {
+        str += 2;
+        base = BF_BASE_16;
+    } else if (!isdigit((unsigned char)*str)) {
+        return -EINVAL;
+    }
+
+    /* Delimit the value before calling strtoul(): it accepts a "0x" prefix of
+     * its own, so an undelimited "0x0x10" would be parsed as "0x10". */
+    digits = str;
+    while (isdigit((unsigned char)*str) ||
+           (base == BF_BASE_16 && isxdigit((unsigned char)*str)))
+        ++str;
+
+    if (str == digits)
+        return -EINVAL;
+
+    errno = 0;
+    byte = strtoul(digits, &endptr, base);
+    if (endptr != str || errno == ERANGE || byte > UINT8_MAX)
+        return -EINVAL;
+
+    if (*endptr != '\0' && *endptr != ',' && *endptr != '}' &&
+        !isspace((unsigned char)*endptr))
+        return -EINVAL;
+
+    *value = (uint8_t)byte;
+    *cursor = endptr;
+
+    return 0;
+}
+
+/**
+ * @brief Parse a `meta.bytes` matcher payload.
+ *
+ * Expected format is `$ANCHOR+$OFFSET { $BYTE[, $BYTE...] }`, where `$ANCHOR`
+ * is `l3` or `l4`, `$OFFSET` is a decimal offset within [0, UINT16_MAX], and
+ * each `$BYTE` is a decimal or hexadecimal byte value.
+ *
+ * @param type Matcher type, used for logging.
+ * @param op Matcher operator, used for logging.
+ * @param payload Parsed payload buffer. Can't be NULL.
+ * @param raw_payload Raw payload to parse. Can't be NULL.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+static int _bf_parse_bytes(enum bf_matcher_type type, enum bf_matcher_op op,
+                           void *payload, const char *raw_payload)
+{
+    struct bf_matcher_bytes bytes = {};
+    const char *cursor = raw_payload;
+    const char *anchor_str;
+    char anchor[8];
+    size_t anchor_len;
+    size_t n_bytes = 0;
+    unsigned long offset;
+    char *endptr;
+
+    assert(payload);
+    assert(raw_payload);
+
+    anchor_str = cursor;
+    while (*cursor != '\0' && *cursor != '+' && *cursor != '{' &&
+           !isspace((unsigned char)*cursor))
+        ++cursor;
+
+    anchor_len = (size_t)(cursor - anchor_str);
+    if (anchor_len == 0 || anchor_len >= sizeof(anchor)) {
+        return bf_err_r(
+            -EINVAL,
+            "\"%s %s\" expects a payload formatted as \"$ANCHOR+$OFFSET { $BYTE[, ...] }\", where $ANCHOR is \"l3\" or \"l4\", not '%s'",
+            bf_matcher_type_to_str(type), bf_matcher_op_to_str(op),
+            raw_payload);
+    }
+
+    memcpy(anchor, anchor_str, anchor_len);
+    anchor[anchor_len] = '\0';
+
+    if (bf_matcher_bytes_anchor_from_str(anchor, &bytes.anchor)) {
+        return bf_err_r(
+            -EINVAL,
+            "\"%s %s\" expects an anchor of \"l3\" or \"l4\", not '%s'",
+            bf_matcher_type_to_str(type), bf_matcher_op_to_str(op), anchor);
+    }
+
+    if (*cursor != '+') {
+        return bf_err_r(
+            -EINVAL,
+            "\"%s %s\" expects an offset formatted as \"$ANCHOR+$OFFSET\", not '%s'",
+            bf_matcher_type_to_str(type), bf_matcher_op_to_str(op),
+            raw_payload);
+    }
+
+    ++cursor;
+
+    if (!isdigit((unsigned char)*cursor)) {
+        return bf_err_r(
+            -EINVAL,
+            "\"%s %s\" expects a decimal offset within [0, %d] after '+', not '%s'",
+            bf_matcher_type_to_str(type), bf_matcher_op_to_str(op), UINT16_MAX,
+            cursor);
+    }
+
+    errno = 0;
+    offset = strtoul(cursor, &endptr, BF_BASE_10);
+    if (*endptr != '\0' && *endptr != '{' && !isspace((unsigned char)*endptr)) {
+        return bf_err_r(
+            -EINVAL,
+            "\"%s %s\" expects a decimal offset within [0, %d] after '+', not '%s'",
+            bf_matcher_type_to_str(type), bf_matcher_op_to_str(op), UINT16_MAX,
+            cursor);
+    }
+
+    if (errno == ERANGE || offset > UINT16_MAX) {
+        return bf_err_r(-EINVAL,
+                        "\"%s %s\" expects an offset within [0, %d], not '%s'",
+                        bf_matcher_type_to_str(type), bf_matcher_op_to_str(op),
+                        UINT16_MAX, cursor);
+    }
+
+    bytes.offset = (uint16_t)offset;
+    cursor = endptr;
+
+    cursor = _bf_skip_blank(cursor);
+    if (*cursor != '{') {
+        return bf_err_r(
+            -EINVAL,
+            "\"%s %s\" expects the bytes to match between '{' and '}', not '%s'",
+            bf_matcher_type_to_str(type), bf_matcher_op_to_str(op),
+            raw_payload);
+    }
+    ++cursor;
+    cursor = _bf_skip_blank(cursor);
+
+    for (;;) {
+        if (n_bytes == BF_MATCHER_META_BYTES_MAX_LEN) {
+            return bf_err_r(
+                -EINVAL, "\"%s %s\" expects at most %d bytes, not '%s'",
+                bf_matcher_type_to_str(type), bf_matcher_op_to_str(op),
+                BF_MATCHER_META_BYTES_MAX_LEN, raw_payload);
+        }
+
+        if (_bf_parse_byte(&cursor, &bytes.data[n_bytes])) {
+            return bf_err_r(
+                -EINVAL,
+                "\"%s %s\" expects a decimal or hexadecimal byte value (e.g. \"80\" or \"0x50\") between 0 and %d within '{', not '%s'",
+                bf_matcher_type_to_str(type), bf_matcher_op_to_str(op),
+                UINT8_MAX, raw_payload);
+        }
+        ++n_bytes;
+
+        cursor = _bf_skip_blank(cursor);
+        if (*cursor != ',')
+            break;
+
+        ++cursor;
+        cursor = _bf_skip_blank(cursor);
+    }
+
+    if (*cursor != '}') {
+        return bf_err_r(
+            -EINVAL,
+            "\"%s %s\" expects the bytes to match between '{' and '}', not '%s'",
+            bf_matcher_type_to_str(type), bf_matcher_op_to_str(op),
+            raw_payload);
+    }
+
+    cursor = _bf_skip_blank(cursor + 1);
+    if (*cursor != '\0') {
+        return bf_err_r(
+            -EINVAL, "\"%s %s\" expects nothing after '}', not '%s'",
+            bf_matcher_type_to_str(type), bf_matcher_op_to_str(op), cursor);
+    }
+
+    bytes.len = (uint8_t)n_bytes;
+
+    memcpy(payload, &bytes, sizeof(bytes));
+
+    return 0;
+}
+
+static void _bf_print_bytes(const void *payload)
+{
+    struct bf_matcher_bytes bytes;
+
+    assert(payload);
+
+    memcpy(&bytes, payload, sizeof(bytes));
+
+    (void)fprintf(stdout, "%s+%" PRIu16 " { ",
+                  bf_matcher_bytes_anchor_to_str(bytes.anchor), bytes.offset);
+
+    for (uint8_t i = 0; i < bytes.len; ++i) {
+        if (i)
+            (void)fprintf(stdout, ", ");
+        (void)fprintf(stdout, "0x%02x", bytes.data[i]);
+    }
+
+    (void)fprintf(stdout, " }");
+}
+
 static int _bf_parse_ipv4_addr(enum bf_matcher_type type, enum bf_matcher_op op,
                                void *payload, const char *raw_payload)
 {
@@ -1015,6 +1255,17 @@ static struct bf_matcher_meta _bf_matcher_metas[_BF_MATCHER_TYPE_MAX] = {
                                    _bf_parse_pid, _bf_print_pid),
                 },
         },
+    [BF_MATCHER_META_BYTES] =
+        {
+            .layer = BF_MATCHER_NO_LAYER,
+            .unsupported_hooks = BF_FLAGS(_BF_HOOKS_CGROUP_SOCK_ADDR_ALL),
+            .ops =
+                {
+                    BF_MATCHER_OPS(
+                        BF_MATCHER_EQ, sizeof(struct bf_matcher_bytes),
+                        _bf_parse_bytes, _bf_print_bytes),
+                },
+        },
     [BF_MATCHER_IP4_SADDR] =
         {
             .layer = BF_MATCHER_LAYER_3,
@@ -1373,6 +1624,32 @@ const struct bf_matcher_ops *bf_matcher_get_ops(enum bf_matcher_type type,
     return meta->ops[op].ref_payload_size ? &meta->ops[op] : NULL;
 }
 
+/**
+ * @brief Validate a `meta.bytes` matcher payload.
+ *
+ * @param payload Payload to validate. Can be NULL.
+ * @param payload_len Length of `payload`.
+ * @return 0 if the payload is valid, or a negative errno value on failure.
+ */
+static int _bf_matcher_validate_bytes(const void *payload, size_t payload_len)
+{
+    struct bf_matcher_bytes bytes;
+
+    if (!payload || payload_len != sizeof(bytes))
+        return bf_err_r(-EINVAL, "invalid 'meta.bytes' payload size");
+
+    memcpy(&bytes, payload, sizeof(bytes));
+
+    if (bytes.anchor < 0 || bytes.anchor >= _BF_MATCHER_BYTES_ANCHOR_MAX)
+        return bf_err_r(-EINVAL, "invalid 'meta.bytes' anchor %d",
+                        bytes.anchor);
+
+    if (bytes.len == 0 || bytes.len > BF_MATCHER_META_BYTES_MAX_LEN)
+        return bf_err_r(-EINVAL, "invalid 'meta.bytes' length %u", bytes.len);
+
+    return 0;
+}
+
 static int _bf_matcher_new(struct bf_matcher **matcher,
                            enum bf_matcher_type type, enum bf_matcher_op op,
                            const void *payload, size_t payload_len, bool negate)
@@ -1385,6 +1662,13 @@ static int _bf_matcher_new(struct bf_matcher **matcher,
     if (type == BF_MATCHER_SET && (op != BF_MATCHER_IN || !payload ||
                                    payload_len != sizeof(struct bf_set *)))
         return bf_err_r(-EINVAL, "invalid set matcher payload or operator");
+
+    if (type == BF_MATCHER_META_BYTES) {
+        int r = _bf_matcher_validate_bytes(payload, payload_len);
+
+        if (r)
+            return r;
+    }
 
     if (payload_len > SIZE_MAX - sizeof(*_matcher))
         return -E2BIG;
@@ -1625,6 +1909,12 @@ int bf_matcher_new_from_pack(struct bf_matcher **matcher, bf_rpack_node_t node,
                                 prefixlen, bf_matcher_type_to_str(type));
             }
         }
+
+        if (type == BF_MATCHER_META_BYTES) {
+            r = _bf_matcher_validate_bytes(payload, payload_len);
+            if (r)
+                return r;
+        }
     }
 
     if (type == BF_MATCHER_SET)
@@ -1826,6 +2116,7 @@ static const char *_bf_matcher_type_strs[] = {
     [BF_MATCHER_ICMPV6_CODE] = "icmpv6.code",
     [BF_MATCHER_SET] = "<set>",
     [BF_MATCHER_META_PID] = "meta.pid",
+    [BF_MATCHER_META_BYTES] = "meta.bytes",
 };
 
 static_assert_enum_mapping(_bf_matcher_type_strs, _BF_MATCHER_TYPE_MAX);
@@ -1876,6 +2167,37 @@ int bf_matcher_op_from_str(const char *str, enum bf_matcher_op *op)
     for (size_t i = 0; i < _BF_MATCHER_OP_MAX; ++i) {
         if (bf_streq(_bf_matcher_ops_strs[i], str)) {
             *op = i;
+            return 0;
+        }
+    }
+
+    return -EINVAL;
+}
+
+static const char *_bf_matcher_bytes_anchor_strs[] = {
+    [BF_MATCHER_BYTES_ANCHOR_L3] = "l3",
+    [BF_MATCHER_BYTES_ANCHOR_L4] = "l4",
+};
+
+static_assert_enum_mapping(_bf_matcher_bytes_anchor_strs,
+                           _BF_MATCHER_BYTES_ANCHOR_MAX);
+
+const char *bf_matcher_bytes_anchor_to_str(enum bf_matcher_bytes_anchor anchor)
+{
+    assert(0 <= anchor && anchor < _BF_MATCHER_BYTES_ANCHOR_MAX);
+
+    return _bf_matcher_bytes_anchor_strs[anchor];
+}
+
+int bf_matcher_bytes_anchor_from_str(const char *str,
+                                     enum bf_matcher_bytes_anchor *anchor)
+{
+    assert(str);
+    assert(anchor);
+
+    for (size_t i = 0; i < _BF_MATCHER_BYTES_ANCHOR_MAX; ++i) {
+        if (bf_streq_i(_bf_matcher_bytes_anchor_strs[i], str)) {
+            *anchor = i;
             return 0;
         }
     }

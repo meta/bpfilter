@@ -99,6 +99,11 @@ Meta
       - :rspan:`1` ``$PID`` must be a decimal process ID (thread group ID), as seen from the initial PID namespace. This is the process ID reported by the log entries of ``BF_HOOK_CGROUP_SOCK_ADDR_*`` hooks, not its namespace-local counterpart. Only compatible with ``BF_HOOK_CGROUP_SOCK_ADDR_*`` hooks.
     * - ``in``
       - ``{$PID[;...]}``
+    * - Bytes
+      - ``meta.bytes``
+      - ``eq``
+      - ``$ANCHOR+$OFFSET {$BYTE[, ...]}``
+      - Compares up to 64 bytes of the packet against the given ``$BYTE`` values. ``$ANCHOR`` is ``l3`` or ``l4`` (case insensitive) and defines the layer the bytes are read from: ``l3`` starts at the L3 header, ``l4`` right after the IP header. ``$OFFSET`` is a decimal offset within [0, 65535], relative to the anchor's header. Each ``$BYTE`` is a decimal or hexadecimal byte value (e.g. ``80`` or ``0x50``); 1 to 64 values can be provided. For example, ``meta.bytes eq l3+0 { 0x45 }`` matches IPv4 packets with a 20-byte header. Only the ``eq`` operator is supported; ``not`` can be used to invert the comparison. Only compatible with packet-based hooks (i.e. not with ``BF_HOOK_CGROUP_SOCK_ADDR_*``). On IP packets, the read is bounded by the IP payload length: a matcher which would read past the IP payload never matches, even when negated. With the ``l4`` anchor, non-IP packets (e.g. ARP), non-first fragments, and packets whose next header is ``IPPROTO_NONE`` never match, even when negated. Neither anchor requires bpfilter to know the L4 protocol: ``meta.bytes`` compares the packet's raw bytes, so TCP, UDP, and any other transport protocol match the same way. The ``l3`` anchor also applies to non-IP packets (e.g. ARP), which are read from the start of the L3 header.
 
 .. note::
 
