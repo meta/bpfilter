@@ -10,6 +10,7 @@
 
 #include "bpfilter/if.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <sys/types.h>
@@ -56,6 +57,11 @@ int bf_if_index_from_str(const char *str, uint32_t *ifindex)
         *ifindex = (uint32_t)idx;
         return 0;
     }
+
+    // strtoul() skips leading whitespaces and negates values starting with a
+    // minus sign, which can wrap into the valid range: only parse digits.
+    if (!isdigit((unsigned char)*str))
+        return -EINVAL;
 
     errno = 0;
     parsed = strtoul(str, &endptr, BF_BASE_10);

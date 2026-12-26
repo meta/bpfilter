@@ -46,7 +46,8 @@ const char *bf_if_name_from_index(int index);
  *
  * The string can be either an interface name (e.g., "eth0", "wlan0") or a
  * decimal interface index (e.g., "1", "2"). Interface names are resolved first;
- * if that fails, the string is parsed as a numeric index.
+ * if that fails, the string is parsed as a numeric index, which must only
+ * contain digits.
  *
  * @param str String to parse. Can't be NULL.
  * @param ifindex Pointer to store the interface index. Can't be NULL.
