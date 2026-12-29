@@ -1101,8 +1101,6 @@ static int _bf_codegen_load_state_map(struct bf_codegen *program)
 
 static int _bf_codegen_load_limit_map(struct bf_codegen *program)
 {
-    uint32_t key = 0;
-    struct bf_ratelimit_data val = {.current = 0, .last_time = 0};
     int r;
 
     assert(program);
@@ -1115,10 +1113,6 @@ static int _bf_codegen_load_limit_map(struct bf_codegen *program)
                    bf_list_size(&program->runtime.chain->limits));
     if (r)
         return bf_err_r(r, "failed to create the rate limit bf_map object");
-
-    r = bf_map_set_elem(program->handle->rmap, &key, &val);
-    if (r)
-        return bf_err_r(r, "failed to set rate limit map elem");
 
     r = _bf_codegen_fixup(program, BF_FIXUP_TYPE_LIMIT_MAP_FD);
     if (r)

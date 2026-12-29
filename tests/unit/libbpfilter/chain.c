@@ -295,6 +295,45 @@ static void copy_missing_set_leaves_destination_unchanged(void **state)
     assert_true(bf_hashset_is_empty(&destination->sets));
 }
 
+static void copy_multiple_limits(void **state)
+{
+    _clean_bf_list_ bf_list rules = bf_list_default(bf_rule_free, NULL);
+    _clean_bf_list_ bf_list limits = bf_list_default(bf_ratelimit_free, NULL);
+    _free_bf_rule_ struct bf_rule *rule = NULL;
+    _free_bf_chain_ struct bf_chain *source_chain = NULL;
+    _free_bf_chain_ struct bf_chain *destination_chain = NULL;
+    _free_bf_ratelimit_ struct bf_ratelimit *limit1 = NULL;
+    _free_bf_ratelimit_ struct bf_ratelimit *limit2 = NULL;
+    struct bf_ratelimit *source_limit1 = NULL;
+    struct bf_ratelimit *source_limit2 = NULL;
+    struct bf_ratelimit *destination_limit1 = NULL;
+    struct bf_ratelimit *destination_limit2 = NULL;
+
+    (void)state;
+
+    assert_ok(bf_ratelimit_new_from_raw(&source_limit1, "3/s"));
+    assert_ok(bf_ratelimit_new_from_raw(&source_limit2, "10/s"));
+    assert_ok(bf_rule_new(&rule));
+    assert_ok(bf_list_push(&limits, (void **)&source_limit1));
+    assert_ok(bf_list_push(&limits, (void **)&source_limit2));
+    assert_ok(bf_list_push(&rules, (void **)&rule));
+
+    assert_ok(bf_chain_new(&source_chain, "test", 0, 0, NULL, &rules, &limits));
+
+    // Copy the chain
+    assert_ok(bf_chain_new_from_copy(&destination_chain, source_chain));
+    source_limit1 = bf_list_get_at(&source_chain->limits, 0);
+    source_limit2 = bf_list_get_at(&source_chain->limits, 1);
+    destination_limit1 = bf_list_get_at(&destination_chain->limits, 0);
+    destination_limit2 = bf_list_get_at(&destination_chain->limits, 1);
+
+    // Both pairs should be the same
+    assert_int_equal(source_limit1->limit, destination_limit1->limit);
+    assert_int_equal(source_limit2->limit, destination_limit2->limit);
+    assert_int_not_equal(source_limit1->limit, source_limit2->limit);
+    assert_int_not_equal(destination_limit1->limit, destination_limit2->limit);
+}
+
 static void anonymous_matchers_survive_chain_copy(void **state)
 {
     _free_bf_chain_ struct bf_chain *source =
@@ -999,13 +1038,13 @@ static void redirect_validation(void **state)
     bf_rule_set_redirect(rule, 1, BF_REDIRECT_EGRESS);
     assert_ok(bf_list_push(&rules, (void **)&rule));
     assert_int_equal(bf_chain_new(&chain, "test", BF_HOOK_NF_LOCAL_IN,
-                                  BF_VERDICT_ACCEPT, NULL, &rules),
+                                  BF_VERDICT_ACCEPT, NULL, &rules, NULL),
                      -ENOTSUP);
     bf_list_clean(&rules);
 
     // XDP rejects ingress REDIRECT even with an empty-set matcher.
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
-                           NULL));
+                           NULL, NULL));
     assert_ok(bf_rule_new(&rule));
     rule->verdict = BF_VERDICT_REDIRECT;
     bf_rule_set_redirect(rule, 1, BF_REDIRECT_INGRESS);
@@ -1025,7 +1064,7 @@ static void matcher_operator_validation(void **state)
     (void)state;
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
-                           NULL));
+                           NULL, NULL));
 
     // Validate operators even when an empty set disables the rule.
     assert_ok(bf_rule_new(&rule));
@@ -1058,6 +1097,7 @@ int main(void)
         cmocka_unit_test(copy_preserves_disabled_empty_set_rule),
         cmocka_unit_test(copy_preserves_negated_empty_set_rule),
         cmocka_unit_test(copy_missing_set_leaves_destination_unchanged),
+        cmocka_unit_test(copy_multiple_limits),
         cmocka_unit_test(anonymous_matchers_survive_chain_copy),
         cmocka_unit_test(reject_anonymous_chain_set),
         cmocka_unit_test(dump),

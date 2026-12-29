@@ -248,6 +248,14 @@ static int _bf_chain_check_rule(struct bf_chain *chain, struct bf_rule *rule)
                             bf_hook_to_str(chain->hook));
         }
 
+        if (type == BF_MATCHER_META_LIMIT &&
+            *(uint32_t *)bf_matcher_payload(matcher) >=
+                bf_list_size(&chain->limits)) {
+            return bf_err_r(-ENOENT,
+                            "rule %u references non-existent rate limit",
+                            rule->index);
+        }
+
         if (type == BF_MATCHER_SET) {
             const struct bf_set *set =
                 bf_chain_get_set_for_matcher(chain, matcher);
@@ -716,7 +724,7 @@ int bf_chain_new_from_copy(struct bf_chain **dest, const struct bf_chain *src)
         if (r)
             return r;
 
-        r = bf_list_add_tail(&copy->limits, (void **)&limit);
+        r = bf_list_push(&copy->limits, (void **)&limit);
         if (r)
             return r;
     }

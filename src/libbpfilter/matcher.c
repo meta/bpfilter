@@ -496,14 +496,12 @@ static int _bf_parse_limit(enum bf_matcher_type type, enum bf_matcher_op op,
     assert(payload);
     assert(raw_payload);
 
-    (void)type;
-    (void)op;
     (void)payload;
-    (void)raw_payload;
 
-    // Parsing is not done here, but in bf_ratelimit_new_from_raw
-
-    return 0;
+    return bf_err_r(
+        -ENOTSUP,
+        "\"%s %s\" can't be parsed on its own: add the limit to the chain and use bf_matcher_new() with its index, not '%s'",
+        bf_matcher_type_to_str(type), bf_matcher_op_to_str(op), raw_payload);
 }
 
 static void _bf_print_limit(const void *payload)

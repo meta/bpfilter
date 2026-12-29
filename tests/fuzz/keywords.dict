@@ -101,6 +101,7 @@
 "meta.flow_hash"
 "meta.flow_probability"
 "meta.pid"
+"meta.limit"
 
 # TCP flags
 "syn"

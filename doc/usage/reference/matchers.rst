@@ -78,7 +78,7 @@ Meta
       - ``meta.limit``
       - ``eq``
       - ``$LIMIT``
-      - ``$LIMIT`` is formatted as ``$COUNT/s``, where ``$COUNT`` is a decimal 32-bits unsigned integer (e.g., ``100/s``). The matcher matches the first ``$COUNT`` packets of each one-second window, and stops matching until the window resets. Negating the matcher (``not eq``) matches the packets exceeding the limit instead. Each ``meta.limit`` matcher has its own counter, shared by all the packets processed by the chain.
+      - ``$LIMIT`` is formatted as ``$COUNT/s``, where ``$COUNT`` is a decimal 32-bits unsigned integer (e.g., ``100/s``). The matcher matches the first ``$COUNT`` packets of each one-second window, and stops matching until the window resets. Negating the matcher (``not eq``) matches the packets exceeding the limit instead.
     * - Mark
       - ``meta.mark``
       - ``eq``

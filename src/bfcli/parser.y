@@ -546,7 +546,6 @@ matcher         : matcher_type negate matcher_op RAW_PAYLOAD
                     if (r)
                         bf_parse_err("failed to create a new matcher\n");
 
-                    TAKE_PTR(limit);
                     $$ = TAKE_PTR(matcher);
                 }
                 | SET_TYPE negate matcher_op SET_RAW_PAYLOAD

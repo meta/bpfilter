@@ -3,6 +3,10 @@
  * Copyright (c) 2026 Meta Platforms, Inc. and affiliates.
  */
 
+#include <chrono>
+#include <cstdint>
+#include <thread>
+
 #include "Chain.hpp"
 #include "Matcher.hpp"
 #include "Rule.hpp"
@@ -25,7 +29,7 @@ static void meta_limit_eq(void **state)
                       bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} /
                       bft::TCP {.sport = 12345, .dport = 80};
     bf::Chain chain("test_meta_limit", test->hook(), BF_VERDICT_ACCEPT);
-    uint32_t id = chain.addLimit(3);
+    uint32_t id = chain.addLimit(3, UINT32_MAX);
 
     BFT_CHAIN_SET(
         chain << bf::Rule(BF_VERDICT_DROP,
@@ -54,7 +58,7 @@ static void meta_limit_not_eq(void **state)
                       bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} /
                       bft::TCP {.sport = 12345, .dport = 80};
     bf::Chain chain("test_meta_limit", test->hook(), BF_VERDICT_ACCEPT);
-    uint32_t id = chain.addLimit(3);
+    uint32_t id = chain.addLimit(3, UINT32_MAX);
 
     BFT_CHAIN_SET(
         chain << bf::Rule(BF_VERDICT_DROP,
@@ -84,8 +88,8 @@ static void meta_limit_multiple(void **state)
                       bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} /
                       bft::TCP {.sport = 12345, .dport = 80};
     bf::Chain chain("test_meta_limit", test->hook(), BF_VERDICT_ACCEPT);
-    uint32_t first = chain.addLimit(1);
-    uint32_t second = chain.addLimit(3);
+    uint32_t first = chain.addLimit(1, UINT32_MAX);
+    uint32_t second = chain.addLimit(3, UINT32_MAX);
 
     assert_int_equal(0, first);
     assert_int_equal(1, second);
@@ -114,15 +118,53 @@ static void meta_limit_multiple(void **state)
     bft_assert_counter_eq("test_meta_limit", 1, 2, -1);
 }
 
+/**
+ * Verify the window resets `duration` after it started, even if packets keep
+ * arriving in the meantime.
+ */
+static void meta_limit_reset(void **state)
+{
+    auto *test = static_cast<MatcherTest *>(*state);
+
+    const auto kPkt = bft::Ethernet() /
+                      bft::IPv4 {.saddr = "192.0.2.1", .daddr = "192.0.2.2"} /
+                      bft::TCP {.sport = 12345, .dport = 80};
+    bf::Chain chain("test_meta_limit", test->hook(), BF_VERDICT_ACCEPT);
+    uint32_t id = chain.addLimit(1, BF_TIME_S);
+
+    BFT_CHAIN_SET(
+        chain << bf::Rule(BF_VERDICT_DROP,
+                          {bf::Matcher(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
+                                       bft_u32_payload(id))},
+                          bf_counter()));
+
+    bft_assert_prog_run("test_meta_limit", test->hook(), kPkt,
+                        test->verdictDrop());
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    bft_assert_prog_run("test_meta_limit", test->hook(), kPkt,
+                        test->verdictAccept());
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    bft_assert_prog_run("test_meta_limit", test->hook(), kPkt,
+                        test->verdictDrop());
+
+    bft_assert_counter_eq("test_meta_limit", 0, 2, -1);
+}
+
+static void meta_limit(void **state)
+{
+    meta_limit_eq(state);
+    meta_limit_not_eq(state);
+    meta_limit_multiple(state);
+    meta_limit_reset(state);
+}
+
 int main()
 {
     auto suite = MatcherTestsSuite(BF_MATCHER_META_LIMIT);
 
-    suite << MatcherTest(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ, meta_limit_eq)
-          << MatcherTest(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
-                         meta_limit_not_eq)
-          << MatcherTest(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
-                         meta_limit_multiple);
+    suite << MatcherTest(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ, meta_limit);
 
     return suite.run();
 }

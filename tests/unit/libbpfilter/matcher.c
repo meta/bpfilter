@@ -4,6 +4,7 @@
  */
 
 #include <arpa/inet.h>
+#include <errno.h>
 
 #include <bpfilter/flavor.h>
 #include <bpfilter/helper.h>
@@ -1100,6 +1101,34 @@ static void meta_probability_pack_unpack(void **state)
         bf_matcher_new_from_pack(&destination, bf_rpack_root(rpack), NULL));
 
     assert_true(bft_matcher_equal(source, destination));
+}
+
+static void meta_limit(void **state)
+{
+    _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    const struct bf_matcher_ops *ops;
+    uint32_t id = 1;
+
+    (void)state;
+
+    // The limit index can't be parsed from a string
+    assert_int_equal(bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_LIMIT,
+                                             BF_MATCHER_EQ, "garbage", false),
+                     -ENOTSUP);
+    assert_int_equal(bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_LIMIT,
+                                             BF_MATCHER_EQ, "", false),
+                     -ENOTSUP);
+    assert_int_equal(bf_matcher_new_from_raw(&matcher, BF_MATCHER_META_LIMIT,
+                                             BF_MATCHER_EQ, "10/s", false),
+                     -ENOTSUP);
+    assert_null(matcher);
+
+    ops = bf_matcher_get_ops(BF_MATCHER_META_LIMIT, BF_MATCHER_EQ);
+    assert_non_null(ops);
+
+    assert_ok(bf_matcher_new(&matcher, BF_MATCHER_META_LIMIT, BF_MATCHER_EQ,
+                             &id, sizeof(id), false));
+    ops->print(bf_matcher_payload(matcher));
 }
 
 static void meta_sport_dport(void **state)
@@ -2385,6 +2414,7 @@ int main(void)
         cmocka_unit_test(meta_probability),
         cmocka_unit_test(meta_probability_invalid),
         cmocka_unit_test(meta_probability_pack_unpack),
+        cmocka_unit_test(meta_limit),
         cmocka_unit_test(meta_sport_dport),
         cmocka_unit_test(meta_sport_dport_range),
         cmocka_unit_test(meta_sport_dport_range_invalid),
