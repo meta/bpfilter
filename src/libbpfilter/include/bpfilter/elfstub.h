@@ -192,6 +192,47 @@ enum bf_elfstub_id
      */
     BF_ELFSTUB_PARSE_L2,
 
+    /**
+     * Replace an IPv4 packet with an ICMP error sent back to its source.
+     *
+     * `int bf_xdp_reject_icmp(struct bf_runtime *ctx, __u8 type, __u8 code, __u16 l4_proto)`
+     *
+     * XDP only. Link-layer broadcast and multicast frames, packets from or to
+     * a loopback or non-unicast address, fragments other than the first, ICMP
+     * errors, and malformed packets get no reply.
+     *
+     * **Parameters**
+     * - `ctx`: address of the `bf_runtime` context of the program.
+     * - `type`: ICMP type of the reply.
+     * - `code`: ICMP code of the reply.
+     * - `l4_proto`: L4 protocol of the packet, found by the packet parser.
+     *
+     * **Return** `XDP_TX` if the packet has been replaced by the reply, or
+     * `XDP_DROP` if it should be dropped without a reply.
+     */
+    BF_ELFSTUB_XDP_REJECT_ICMP,
+
+    /**
+     * Replace an IPv6 packet with an ICMPv6 error sent back to its source.
+     *
+     * `int bf_xdp_reject_icmp6(struct bf_runtime *ctx, __u8 type, __u8 code, __u16 l4_proto)`
+     *
+     * XDP only. Link-layer broadcast and multicast frames, packets from or to
+     * a loopback or non-unicast address, fragments other than the first,
+     * ICMPv6 errors and redirect messages, and malformed packets get no reply.
+     *
+     * **Parameters**
+     * - `ctx`: address of the `bf_runtime` context of the program. Its
+     *   `l4_offset` and `frag_offset` are set by the packet parser.
+     * - `type`: ICMPv6 type of the reply.
+     * - `code`: ICMPv6 code of the reply.
+     * - `l4_proto`: L4 protocol of the packet, found by the packet parser.
+     *
+     * **Return** `XDP_TX` if the packet has been replaced by the reply, or
+     * `XDP_DROP` if it should be dropped without a reply.
+     */
+    BF_ELFSTUB_XDP_REJECT_ICMP6,
+
     _BF_ELFSTUB_MAX,
 };
 

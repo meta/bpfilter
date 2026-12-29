@@ -740,6 +740,15 @@ static int _bf_codegen_generate_rule(struct bf_codegen *program,
         if (r)
             return r;
         break;
+    case BF_VERDICT_REJECT:
+        if (!program->runtime.ops->gen_inline_reject) {
+            return bf_err_r(-ENOTSUP, "reject is not supported by %s hook",
+                            bf_hook_to_str(program->runtime.chain->hook));
+        }
+        r = program->runtime.ops->gen_inline_reject(program, rule->reject_type);
+        if (r)
+            return r;
+        break;
     case BF_VERDICT_CONTINUE:
         // Fall through to next rule or default chain policy.
         break;
@@ -903,6 +912,7 @@ int bf_codegen_generate(struct bf_codegen *program)
 {
     const struct bf_chain *chain = program->runtime.chain;
     bool policy_reachable = true;
+    bool has_reject = false;
     int ret_code;
     int r;
 
@@ -953,6 +963,9 @@ int bf_codegen_generate(struct bf_codegen *program)
         if (r)
             return r;
 
+        if (rule->verdict == BF_VERDICT_REJECT)
+            has_reject = true;
+
         if (_bf_codegen_has_fixup(program, BF_FIXUP_TYPE_JMP_NEXT_RULE)) {
             r = _bf_codegen_fixup(program, BF_FIXUP_TYPE_JMP_NEXT_RULE);
             if (r)
@@ -962,6 +975,9 @@ int bf_codegen_generate(struct bf_codegen *program)
             break;
         }
     }
+
+    if (has_reject)
+        bf_warn("chain '%s': REJECT replies are not rate-limited", chain->name);
 
     if (policy_reachable) {
         r = program->runtime.ops->gen_inline_epilogue(program);
