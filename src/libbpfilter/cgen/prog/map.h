@@ -27,6 +27,8 @@ enum bf_map_type
      * flat array of `bf_rule_state` entries, indexed by rule position. */
     BF_MAP_TYPE_STATE,
 
+    BF_MAP_TYPE_LIMIT,
+
     _BF_MAP_TYPE_MAX,
 };
 
@@ -36,6 +38,7 @@ enum bf_map_type
 #define BF_PRINTER_MAP_NAME "bf_pmap"
 #define BF_LOG_MAP_NAME "bf_lmap"
 #define BF_STATE_MAP_NAME "bf_smap"
+#define BF_LIMIT_MAP_NAME "bf_rmap"
 #define BF_SET_MAP_PREFIX "bf_set_"
 
 struct bf_map

@@ -11,6 +11,7 @@
 #include <bpfilter/core/list.h>
 #include <bpfilter/helper.h>
 #include <bpfilter/hook.h>
+#include <bpfilter/limit.h>
 #include <bpfilter/pack.h>
 #include <bpfilter/rule.h>
 #include <bpfilter/runtime.h>
@@ -28,14 +29,14 @@ static void new_and_free(void **state)
 
     (void)state;
 
-    assert_ok(bf_chain_new(&chain, "name", 0, 0, NULL, NULL));
+    assert_ok(bf_chain_new(&chain, "name", 0, 0, NULL, NULL, NULL));
     bf_chain_free(&chain);
     assert_null(chain);
 
     assert_ok(bf_list_add_tail(&rules, bft_rule_dummy(0)));
     assert_ok(bf_list_add_tail(&rules, bft_rule_dummy(0)));
 
-    assert_ok(bf_chain_new(&chain, "name", 0, 0, NULL, &rules));
+    assert_ok(bf_chain_new(&chain, "name", 0, 0, NULL, &rules, NULL));
     bf_list_foreach (&chain->rules, rule_node) {
         assert_int_equal(
             i++, ((struct bf_rule *)(bf_list_node_get_data(rule_node)))->index);
@@ -46,10 +47,12 @@ static void new_failure_preserves_inputs(void **state)
 {
     _clean_bf_hashset_ bf_hashset sets = bf_set_hashset_default();
     _clean_bf_list_ bf_list rules = bf_list_default(bf_rule_free, NULL);
+    _clean_bf_list_ bf_list limits = bf_list_default(bf_ratelimit_free, NULL);
     _free_bf_chain_ struct bf_chain *chain = NULL;
     _free_bf_set_ struct bf_set *set = NULL;
     _free_bf_rule_ struct bf_rule *rule = NULL;
     _free_bf_matcher_ struct bf_matcher *matcher = NULL;
+    _free_bf_ratelimit_ struct bf_ratelimit *limit = NULL;
     const enum bf_matcher_type key = BF_MATCHER_IP4_SADDR;
     struct bf_set *stored;
 
@@ -57,15 +60,17 @@ static void new_failure_preserves_inputs(void **state)
 
     assert_ok(
         bf_set_new_from_raw(&set, "addresses", "(ip4.saddr)", "{192.0.2.1}"));
+    assert_ok(bf_ratelimit_new_from_raw(&limit, "10/s"));
     assert_ok(bf_rule_new(&rule));
     assert_ok(bft_rule_add_named_set_matcher(rule, set, false));
     bf_rule_mark_set(rule, 1);
     assert_ok(bf_hashset_add(&sets, (void **)&set));
+    assert_ok(bf_list_push(&limits, (void **)&limit));
     assert_ok(bf_list_push(&rules, (void **)&rule));
 
     // XDP chains cannot set packet marks.
     assert_err(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT,
-                            &sets, &rules));
+                            &sets, &rules, &limits));
     assert_null(chain);
     assert_int_equal(bf_hashset_size(&sets), 1);
     assert_int_equal(bf_list_size(&rules), 1);
@@ -78,7 +83,7 @@ static void new_failure_preserves_inputs(void **state)
     bf_list_clean(&rules);
     ++stored->elem_size;
     assert_int_equal(bf_chain_new(&chain, "test", BF_HOOK_XDP,
-                                  BF_VERDICT_ACCEPT, &sets, NULL),
+                                  BF_VERDICT_ACCEPT, &sets, NULL, NULL),
                      -EINVAL);
     assert_null(chain);
     assert_int_equal(bf_hashset_size(&sets), 1);
@@ -92,7 +97,7 @@ static void new_failure_preserves_inputs(void **state)
     assert_ok(bf_list_push(&rule->matchers, (void **)&matcher));
     assert_ok(bf_list_push(&rules, (void **)&rule));
     assert_int_equal(bf_chain_new(&chain, "test", BF_HOOK_XDP,
-                                  BF_VERDICT_ACCEPT, NULL, &rules),
+                                  BF_VERDICT_ACCEPT, NULL, &rules, NULL),
                      -EINVAL);
     assert_null(chain);
     assert_int_equal(bf_list_size(&rules), 1);
@@ -290,6 +295,45 @@ static void copy_missing_set_leaves_destination_unchanged(void **state)
     assert_true(bf_hashset_is_empty(&destination->sets));
 }
 
+static void copy_multiple_limits(void **state)
+{
+    _clean_bf_list_ bf_list rules = bf_list_default(bf_rule_free, NULL);
+    _clean_bf_list_ bf_list limits = bf_list_default(bf_ratelimit_free, NULL);
+    _free_bf_rule_ struct bf_rule *rule = NULL;
+    _free_bf_chain_ struct bf_chain *source_chain = NULL;
+    _free_bf_chain_ struct bf_chain *destination_chain = NULL;
+    _free_bf_ratelimit_ struct bf_ratelimit *limit1 = NULL;
+    _free_bf_ratelimit_ struct bf_ratelimit *limit2 = NULL;
+    struct bf_ratelimit *source_limit1 = NULL;
+    struct bf_ratelimit *source_limit2 = NULL;
+    struct bf_ratelimit *destination_limit1 = NULL;
+    struct bf_ratelimit *destination_limit2 = NULL;
+
+    (void)state;
+
+    assert_ok(bf_ratelimit_new_from_raw(&source_limit1, "3/s"));
+    assert_ok(bf_ratelimit_new_from_raw(&source_limit2, "10/s"));
+    assert_ok(bf_rule_new(&rule));
+    assert_ok(bf_list_push(&limits, (void **)&source_limit1));
+    assert_ok(bf_list_push(&limits, (void **)&source_limit2));
+    assert_ok(bf_list_push(&rules, (void **)&rule));
+
+    assert_ok(bf_chain_new(&source_chain, "test", 0, 0, NULL, &rules, &limits));
+
+    // Copy the chain
+    assert_ok(bf_chain_new_from_copy(&destination_chain, source_chain));
+    source_limit1 = bf_list_get_at(&source_chain->limits, 0);
+    source_limit2 = bf_list_get_at(&source_chain->limits, 1);
+    destination_limit1 = bf_list_get_at(&destination_chain->limits, 0);
+    destination_limit2 = bf_list_get_at(&destination_chain->limits, 1);
+
+    // Both pairs should be the same
+    assert_int_equal(source_limit1->limit, destination_limit1->limit);
+    assert_int_equal(source_limit2->limit, destination_limit2->limit);
+    assert_int_not_equal(source_limit1->limit, source_limit2->limit);
+    assert_int_not_equal(destination_limit1->limit, destination_limit2->limit);
+}
+
 static void anonymous_matchers_survive_chain_copy(void **state)
 {
     _free_bf_chain_ struct bf_chain *source =
@@ -423,7 +467,7 @@ static void mixed_enabled_disabled_log_flag(void **state)
     assert_ok(bf_hashset_add(&sets, (void **)&set1));
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_TC_EGRESS, BF_VERDICT_ACCEPT,
-                           &sets, &rules));
+                           &sets, &rules, NULL));
 
     assert_true(r0->disabled);
     assert_false(r1->disabled);
@@ -468,7 +512,7 @@ static void apply_set_delta_updates_derived_state(void **state)
     assert_ok(bf_list_add_tail(&rules, rule));
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT,
-                           &sets, &rules));
+                           &sets, &rules, NULL));
     assert_true(rule->disabled);
     assert_int_equal(chain->flags, 0);
 
@@ -514,7 +558,7 @@ static void validate_rules_uses_current_content(void **state)
     (void)state;
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
-                           NULL));
+                           NULL, NULL));
     assert_ok(bf_set_new(&set, "set", key, ARRAY_SIZE(key)));
     set_ref = set;
     assert_ok(bf_chain_add_set(chain, set));
@@ -597,7 +641,7 @@ static void empty_set_only_disables_in_rules(void **state)
     assert_ok(bf_list_add_tail(&rules, not_in_rule));
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT,
-                           &sets, &rules));
+                           &sets, &rules, NULL));
 
     // Rule containing an "in" matcher with an empty set is disabled
     assert_true(in_rule->disabled);
@@ -643,7 +687,7 @@ static void incompatible_matchers_disable_rule(void **state)
         assert_ok(bf_list_add_tail(&rules, rule));
 
         assert_ok(bf_chain_new(&chain, "test", BF_HOOK_TC_EGRESS,
-                               BF_VERDICT_ACCEPT, NULL, &rules));
+                               BF_VERDICT_ACCEPT, NULL, &rules, NULL));
         assert_true(rule->disabled);
     }
 
@@ -663,7 +707,7 @@ static void incompatible_matchers_disable_rule(void **state)
         assert_ok(bf_list_add_tail(&rules, rule));
 
         assert_ok(bf_chain_new(&chain, "test", BF_HOOK_TC_EGRESS,
-                               BF_VERDICT_ACCEPT, NULL, &rules));
+                               BF_VERDICT_ACCEPT, NULL, &rules, NULL));
         assert_true(rule->disabled);
     }
 
@@ -693,7 +737,7 @@ static void incompatible_matchers_disable_rule(void **state)
         assert_ok(bf_list_add_tail(&rules, rule));
 
         assert_ok(bf_chain_new(&chain, "test", BF_HOOK_TC_EGRESS,
-                               BF_VERDICT_ACCEPT, &sets, &rules));
+                               BF_VERDICT_ACCEPT, &sets, &rules, NULL));
         assert_true(rule->disabled);
     }
 
@@ -713,7 +757,7 @@ static void incompatible_matchers_disable_rule(void **state)
         assert_ok(bf_list_add_tail(&rules, rule));
 
         assert_ok(bf_chain_new(&chain, "test", BF_HOOK_TC_EGRESS,
-                               BF_VERDICT_ACCEPT, NULL, &rules));
+                               BF_VERDICT_ACCEPT, NULL, &rules, NULL));
         assert_false(rule->disabled);
     }
 
@@ -734,7 +778,7 @@ static void incompatible_matchers_disable_rule(void **state)
         assert_ok(bf_list_add_tail(&rules, rule));
 
         assert_ok(bf_chain_new(&chain, "test", BF_HOOK_TC_EGRESS,
-                               BF_VERDICT_ACCEPT, NULL, &rules));
+                               BF_VERDICT_ACCEPT, NULL, &rules, NULL));
         assert_false(rule->disabled);
     }
 }
@@ -746,13 +790,13 @@ static void policy_validation(void **state)
     (void)state;
 
     assert_ok(bf_chain_new(&chain, "next", BF_HOOK_TC_EGRESS, BF_VERDICT_NEXT,
-                           NULL, NULL));
+                           NULL, NULL, NULL));
     bf_chain_free(&chain);
 
     assert_err(bf_chain_new(&chain, "bad", BF_HOOK_TC_EGRESS,
-                            BF_VERDICT_CONTINUE, NULL, NULL));
+                            BF_VERDICT_CONTINUE, NULL, NULL, NULL));
     assert_err(bf_chain_new(&chain, "bad", BF_HOOK_TC_EGRESS,
-                            BF_VERDICT_REDIRECT, NULL, NULL));
+                            BF_VERDICT_REDIRECT, NULL, NULL, NULL));
 }
 
 static void set_component_unsupported_hook(void **state)
@@ -780,7 +824,7 @@ static void set_component_unsupported_hook(void **state)
     assert_ok(bf_list_add_tail(&rules, rule));
 
     assert_err(bf_chain_new(&chain, "test", BF_HOOK_CGROUP_SOCK_ADDR_CONNECT4,
-                            BF_VERDICT_ACCEPT, &sets, &rules));
+                            BF_VERDICT_ACCEPT, &sets, &rules, NULL));
 
     // Supported component: ip4.daddr on CONNECT4 should succeed.
     bf_list_clean(&rules);
@@ -798,7 +842,7 @@ static void set_component_unsupported_hook(void **state)
     assert_ok(bf_list_add_tail(&rules, rule));
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_CGROUP_SOCK_ADDR_CONNECT4,
-                           BF_VERDICT_ACCEPT, &sets, &rules));
+                           BF_VERDICT_ACCEPT, &sets, &rules, NULL));
 }
 
 static void sock_addr_log_flag(void **state)
@@ -814,7 +858,7 @@ static void sock_addr_log_flag(void **state)
     assert_ok(bf_list_add_tail(&rules, r0));
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_CGROUP_SOCK_ADDR_CONNECT4,
-                           BF_VERDICT_ACCEPT, NULL, &rules));
+                           BF_VERDICT_ACCEPT, NULL, &rules, NULL));
 
     assert_false(r0->disabled);
     assert_int_not_equal(chain->flags & BF_FLAG(BF_CHAIN_LOG), 0);
@@ -837,7 +881,7 @@ static void invalid_log_opts_for_hook(void **state)
 
         assert_err(bf_chain_new(&chain, "test",
                                 BF_HOOK_CGROUP_SOCK_ADDR_CONNECT4,
-                                BF_VERDICT_ACCEPT, NULL, &rules));
+                                BF_VERDICT_ACCEPT, NULL, &rules, NULL));
     }
 
     {
@@ -853,7 +897,7 @@ static void invalid_log_opts_for_hook(void **state)
 
         assert_err(bf_chain_new(&chain, "test",
                                 BF_HOOK_CGROUP_SOCK_ADDR_CONNECT4,
-                                BF_VERDICT_ACCEPT, NULL, &rules));
+                                BF_VERDICT_ACCEPT, NULL, &rules, NULL));
     }
 
     {
@@ -868,7 +912,7 @@ static void invalid_log_opts_for_hook(void **state)
         assert_ok(bf_list_add_tail(&rules, r0));
 
         assert_err(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT,
-                                NULL, &rules));
+                                NULL, &rules, NULL));
     }
 }
 
@@ -887,7 +931,7 @@ static void named_reference_stability(void **state)
     (void)state;
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
-                           NULL));
+                           NULL, NULL));
     assert_ok(
         bf_set_new_from_raw(&target, "target", "(ip4.saddr)", "{192.0.2.1}"));
     assert_ok(
@@ -994,13 +1038,13 @@ static void redirect_validation(void **state)
     bf_rule_set_redirect(rule, 1, BF_REDIRECT_EGRESS);
     assert_ok(bf_list_push(&rules, (void **)&rule));
     assert_int_equal(bf_chain_new(&chain, "test", BF_HOOK_NF_LOCAL_IN,
-                                  BF_VERDICT_ACCEPT, NULL, &rules),
+                                  BF_VERDICT_ACCEPT, NULL, &rules, NULL),
                      -ENOTSUP);
     bf_list_clean(&rules);
 
     // XDP rejects ingress REDIRECT even with an empty-set matcher.
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
-                           NULL));
+                           NULL, NULL));
     assert_ok(bf_rule_new(&rule));
     rule->verdict = BF_VERDICT_REDIRECT;
     bf_rule_set_redirect(rule, 1, BF_REDIRECT_INGRESS);
@@ -1020,7 +1064,7 @@ static void matcher_operator_validation(void **state)
     (void)state;
 
     assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT, NULL,
-                           NULL));
+                           NULL, NULL));
 
     // Validate operators even when an empty set disables the rule.
     assert_ok(bf_rule_new(&rule));
@@ -1053,6 +1097,7 @@ int main(void)
         cmocka_unit_test(copy_preserves_disabled_empty_set_rule),
         cmocka_unit_test(copy_preserves_negated_empty_set_rule),
         cmocka_unit_test(copy_missing_set_leaves_destination_unchanged),
+        cmocka_unit_test(copy_multiple_limits),
         cmocka_unit_test(anonymous_matchers_survive_chain_copy),
         cmocka_unit_test(reject_anonymous_chain_set),
         cmocka_unit_test(dump),

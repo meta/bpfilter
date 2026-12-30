@@ -134,6 +134,7 @@ static struct bf_btf *_bf_map_make_btf(const struct bf_map *map)
     case BF_MAP_TYPE_SET:
     case BF_MAP_TYPE_LOG:
     case BF_MAP_TYPE_CTX:
+    case BF_MAP_TYPE_LIMIT:
         // No BTF data available for these map types
         return NULL;
     default:
@@ -219,6 +220,7 @@ int bf_map_new(struct bf_map **map, const char *name, enum bf_map_type type,
         [BF_MAP_TYPE_SET] = BF_BPF_MAP_TYPE_HASH,
         [BF_MAP_TYPE_CTX] = BF_BPF_MAP_TYPE_ARRAY,
         [BF_MAP_TYPE_STATE] = BF_BPF_MAP_TYPE_ARRAY,
+        [BF_MAP_TYPE_LIMIT] = BF_BPF_MAP_TYPE_ARRAY,
     };
 
     assert(map);
@@ -261,6 +263,8 @@ static bool _bf_map_name_is_valid(enum bf_map_type type, const char *name)
         return bf_streq(name, BF_LOG_MAP_NAME);
     case BF_MAP_TYPE_STATE:
         return bf_streq(name, BF_STATE_MAP_NAME);
+    case BF_MAP_TYPE_LIMIT:
+        return bf_streq(name, BF_LIMIT_MAP_NAME);
     case BF_MAP_TYPE_SET:
         if (!bf_strneq(name, BF_SET_MAP_PREFIX, prefix_len))
             return false;
@@ -386,6 +390,7 @@ static const char *_bf_map_type_to_str(enum bf_map_type type)
         [BF_MAP_TYPE_SET] = "BF_MAP_TYPE_SET",
         [BF_MAP_TYPE_CTX] = "BF_MAP_TYPE_CTX",
         [BF_MAP_TYPE_STATE] = "BF_MAP_TYPE_STATE",
+        [BF_MAP_TYPE_LIMIT] = "BF_MAP_TYPE_LIMIT",
     };
 
     static_assert_enum_mapping(type_strs, _BF_MAP_TYPE_MAX);

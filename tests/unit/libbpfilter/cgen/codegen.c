@@ -35,7 +35,7 @@ static void terminal_rule_reachability(void **state)
         uint32_t counters = 0;
 
         assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT,
-                               NULL, NULL));
+                               NULL, NULL, NULL));
         assert_ok(bf_rule_new(&rule));
         rule->verdict = cases[i].verdict;
         rule->has_counters = true;
@@ -97,7 +97,7 @@ static void meta_probability_sampling(void **state)
         size_t samples = 0;
 
         assert_ok(bf_chain_new(&chain, "test", BF_HOOK_XDP, BF_VERDICT_ACCEPT,
-                               NULL, NULL));
+                               NULL, NULL, NULL));
         assert_ok(bf_rule_new(&rule));
         rule->verdict = BF_VERDICT_DROP;
         assert_ok(bf_rule_add_matcher(rule, BF_MATCHER_META_PROBABILITY,
@@ -148,7 +148,7 @@ static void empty_negated_set_header_guard(void **state)
         bool has_guard = false;
 
         assert_ok(bf_chain_new(&chain, "test", cases[i].hook, BF_VERDICT_ACCEPT,
-                               NULL, NULL));
+                               NULL, NULL, NULL));
         assert_ok(bf_set_new_from_raw(&set, "empty", cases[i].key, "{}"));
         assert_ok(bf_rule_new(&rule));
         assert_ok(bft_rule_add_named_set_matcher(rule, set, true));

@@ -23,6 +23,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -487,6 +488,27 @@ static void _bf_print_pid(const void *payload)
     assert(payload);
 
     (void)fprintf(stdout, "%" PRIu32, *(uint32_t *)payload);
+}
+
+static int _bf_parse_limit(enum bf_matcher_type type, enum bf_matcher_op op,
+                           void *payload, const char *raw_payload)
+{
+    assert(payload);
+    assert(raw_payload);
+
+    (void)payload;
+
+    return bf_err_r(
+        -ENOTSUP,
+        "\"%s %s\" can't be parsed on its own: add the limit to the chain and use bf_matcher_new() with its index, not '%s'",
+        bf_matcher_type_to_str(type), bf_matcher_op_to_str(op), raw_payload);
+}
+
+static void _bf_print_limit(const void *payload)
+{
+    assert(payload);
+
+    (void)fprintf(stdout, "0x%" PRIx32, *(uint32_t *)payload);
 }
 
 static int _bf_parse_ipv4_addr(enum bf_matcher_type type, enum bf_matcher_op op,
@@ -1013,6 +1035,15 @@ static struct bf_matcher_meta _bf_matcher_metas[_BF_MATCHER_TYPE_MAX] = {
                                    _bf_parse_pid, _bf_print_pid),
                     BF_MATCHER_OPS(BF_MATCHER_IN, sizeof(uint32_t),
                                    _bf_parse_pid, _bf_print_pid),
+                },
+        },
+    [BF_MATCHER_META_LIMIT] =
+        {
+            .layer = BF_MATCHER_NO_LAYER,
+            .ops =
+                {
+                    BF_MATCHER_OPS(BF_MATCHER_EQ, sizeof(uint32_t),
+                                   _bf_parse_limit, _bf_print_limit),
                 },
         },
     [BF_MATCHER_IP4_SADDR] =
@@ -1803,6 +1834,7 @@ static const char *_bf_matcher_type_strs[] = {
     [BF_MATCHER_META_MARK] = "meta.mark",
     [BF_MATCHER_META_FLOW_HASH] = "meta.flow_hash",
     [BF_MATCHER_META_FLOW_PROBABILITY] = "meta.flow_probability",
+    [BF_MATCHER_META_LIMIT] = "meta.limit",
     [BF_MATCHER_IP4_SADDR] = "ip4.saddr",
     [BF_MATCHER_IP4_SNET] = "ip4.snet",
     [BF_MATCHER_IP4_DADDR] = "ip4.daddr",
